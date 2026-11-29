@@ -44,6 +44,11 @@ class Frame:
         ep, eo = _remap(state.ep, state.eo, self.edges, 2)
         return State(cp, co, ep, eo)
 
+    def original_words(self, phases: tuple[Phase, Phase]) -> tuple[Phase, Phase]:
+        def restore(phase):
+            return tuple(tuple(turn.translate(self.backward) for turn in word) for word in phase)
+        return restore(phases[0]), restore(phases[1])
+
 
 def _frames():
     faces = "URFDLB"
@@ -57,8 +62,8 @@ def _frames():
 FRAMES = tuple(_frames())
 
 
-def solve_frames(state: State) -> tuple[Phase, Phase]:
-    """Return raw macros of the candidate with least macro-normalized HTM."""
+def best_frame_solution(state: State) -> tuple[Frame, tuple[Phase, Phase]]:
+    """Return the winning frame and raw macros expressed in that frame."""
     best_length = None
     for frame in FRAMES:  # identity first; ties retain the first candidate
         phases = solve(frame.state(state), cyclic=True)
@@ -66,8 +71,11 @@ def solve_frames(state: State) -> tuple[Phase, Phase]:
         length = sum(len(normalized(word)) for phase in phases for word in phase)
         if best_length is None or length < best_length:
             best_length = length
-            best_phases = tuple(
-                tuple(tuple(token.translate(frame.backward) for token in word) for word in phase)
-                for phase in phases
-            )
-    return best_phases
+            best_frame, best_phases = frame, phases
+    return best_frame, best_phases
+
+
+def solve_frames(state: State) -> tuple[Phase, Phase]:
+    """Return raw macros of the candidate with least macro-normalized HTM."""
+    frame, phases = best_frame_solution(state)
+    return frame.original_words(phases)
