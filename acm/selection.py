@@ -88,6 +88,15 @@ def _normalized_cost(phase: Phase) -> int:
     return sum(len(normalized(word)) for word in phase)
 
 
+def route_finalists(state: State, edge: Phase, counts: dict) -> list[Path]:
+    """Original route and the v0.4 +2 beam, in the input's physical frame."""
+    original = Path(state, (), 0)
+    for word in edge:
+        original = _continue(original, _original(word))
+    return [original, *_beam(state, edge, _suffixes(edge), equal_cost=False,
+                             include_pure=False, counts=counts)]
+
+
 def _compare(state, *, include_pure, diagnostics):
     started = perf_counter()
     frame, (edge, corner) = best_frame_solution(state)
