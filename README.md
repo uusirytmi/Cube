@@ -10,7 +10,7 @@
 
 - [固定シードの実測結果・個別解・再実行方法](results/README.md)
 - [実物で3個のコーナーを選び、βを使う持ち方](docs/corner-setups.md)
-- [Philip Marshallのエッジ先行解法、Beyer–Hardwickの3点循環との比較](docs/prior-work.md)
+- [先行研究の6手のエッジ交換・12手のコーナーねじり、既存解法と探索法の比較](docs/prior-work.md)
 
 ## 1. 研究目的
 
