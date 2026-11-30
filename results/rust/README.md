@@ -49,11 +49,15 @@ python -m unittest discover -s tests
 python -m verification.group_orders
 python -m verification.contracts
 python -m verification.archives
-cargo test --release --lib all_post_cross_corner_scores -- --ignored --nocapture
+cargo test --release --lib all_post_cross_corner_scores -- --nocapture
 target/release/acm-cube solve "U2 R' F D' B2"
 target/release/acm-cube benchmark --seed 90473261 --count 1000 --workers 1 --output /tmp/acm-rust-routes
 target/release/acm-cube study verify
+python tools/reproduce_routes.py
+python -m tools.joined_htm --check
 ```
+
+同じ一式はCIでも毎回実行する。[CIの内容](../../.github/workflows/ci.yml)
 
 別プロセスが実験結果を読み取る場合、個票と集計を同じ実行の組として読むには書き込みの終了を待つ。Rust版の書き込みが中断された場合、同じディレクトリを指定した次回の実行で公開を再開する。
 
