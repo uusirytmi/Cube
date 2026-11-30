@@ -2,7 +2,6 @@
 
 import argparse
 import csv
-import json
 import math
 import subprocess
 import sys
@@ -40,13 +39,7 @@ def _rust_report(args, stdin=None):
 
     result = subprocess.run([binary(), "study", *args], stdin=stdin, capture_output=True, encoding="utf-8")
     if result.returncode:
-        message = result.stderr.strip()
-        if message.startswith('Error: "'):
-            try:
-                message = json.loads(message.removeprefix("Error: "))
-            except json.JSONDecodeError:
-                pass
-        raise ValueError(message)
+        raise ValueError(result.stderr.strip().removeprefix("error: "))
     print(result.stdout, end="")
 
 

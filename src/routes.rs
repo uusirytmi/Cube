@@ -222,7 +222,7 @@ fn choices(
         "no improving edge action for this state"
     );
     // Stable sort retains the first catalog entry on exact ranking ties.
-    ranked.sort_by(|a, b| b.0.cmp(&a.0));
+    ranked.sort_by_key(|&(rank, _)| Reverse(rank));
     ranked
         .into_iter()
         .take(limit)

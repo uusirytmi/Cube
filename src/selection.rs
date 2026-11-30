@@ -284,7 +284,11 @@ fn phase_length(phase: &Phase) -> usize {
 
 /// Baseline witnesses, followed by the alpha beam in its deterministic order.
 /// The expansion count can be added to the caller's existing diagnostics.
+///
+/// # Panics
+/// If `state` fails [`State::validate`].
 pub fn finalists(state: State, edge: &Phase) -> (Vec<Phase>, usize) {
+    state.assert_legal();
     let steps = steps(edge);
     let mut expanded = 0;
     let original = original_path(state, &steps);
@@ -337,7 +341,11 @@ impl Completions {
     }
 }
 
+/// # Panics
+/// If `state` fails [`State::validate`]. [`solve_selected`] and
+/// [`compare_routes`] share this contract.
 pub fn compare(state: State, include_pure: bool) -> Selections {
+    state.assert_legal();
     let mut out = Selections::default();
     let start = Instant::now();
     let (frame, (edge, corner)) = best_frame_solution(state);

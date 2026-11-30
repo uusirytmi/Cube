@@ -1,0 +1,257 @@
+{
+  "rule": "HTM after merging same-axis turns (as in each macro) over the whole phase or solution",
+  "suites": {
+    "development/base": {
+      "seed": 20261128,
+      "count": 100,
+      "methods": {
+        "base": {
+          "per_macro": 79.31,
+          "within_phase": 76.68,
+          "joined": 76.29,
+          "cases_shorter_within_phase": 88,
+          "cases_shorter_joined": 92,
+          "max_saving_joined": 12
+        }
+      }
+    },
+    "development/cyclic": {
+      "seed": 20261128,
+      "count": 100,
+      "methods": {
+        "cyclic": {
+          "per_macro": 74.19,
+          "within_phase": 72.27,
+          "joined": 71.96,
+          "cases_shorter_within_phase": 72,
+          "cases_shorter_joined": 79,
+          "max_saving_joined": 6
+        }
+      }
+    },
+    "development/frames": {
+      "seed": 20261128,
+      "count": 100,
+      "methods": {
+        "frames": {
+          "per_macro": 63.46,
+          "within_phase": 61.45,
+          "joined": 61.15,
+          "cases_shorter_within_phase": 78,
+          "cases_shorter_joined": 81,
+          "max_saving_joined": 9
+        }
+      }
+    },
+    "evaluation/base": {
+      "seed": 20261129,
+      "count": 1000,
+      "methods": {
+        "base": {
+          "per_macro": 79.056,
+          "within_phase": 76.424,
+          "joined": 76.146,
+          "cases_shorter_within_phase": 896,
+          "cases_shorter_joined": 915,
+          "max_saving_joined": 10
+        }
+      }
+    },
+    "evaluation/cyclic": {
+      "seed": 20261129,
+      "count": 1000,
+      "methods": {
+        "cyclic": {
+          "per_macro": 75.239,
+          "within_phase": 72.82,
+          "joined": 72.57,
+          "cases_shorter_within_phase": 842,
+          "cases_shorter_joined": 864,
+          "max_saving_joined": 10
+        }
+      }
+    },
+    "evaluation/frames": {
+      "seed": 20261129,
+      "count": 1000,
+      "methods": {
+        "frames": {
+          "per_macro": 64.239,
+          "within_phase": 62.048,
+          "joined": 61.745,
+          "cases_shorter_within_phase": 811,
+          "cases_shorter_joined": 848,
+          "max_saving_joined": 12
+        }
+      }
+    },
+    "selection/development": {
+      "seed": 20261128,
+      "count": 100,
+      "methods": {
+        "baseline": {
+          "per_macro": 63.46,
+          "within_phase": 61.45,
+          "joined": 61.15,
+          "cases_shorter_within_phase": 78,
+          "cases_shorter_joined": 81,
+          "max_saving_joined": 9
+        },
+        "edge_only": {
+          "per_macro": 65.55,
+          "within_phase": 63.52,
+          "joined": 63.27,
+          "cases_shorter_within_phase": 81,
+          "cases_shorter_joined": 82,
+          "max_saving_joined": 9
+        },
+        "equal_cost": {
+          "per_macro": 62.64,
+          "within_phase": 60.44,
+          "joined": 60.17,
+          "cases_shorter_within_phase": 80,
+          "cases_shorter_joined": 82,
+          "max_saving_joined": 10
+        },
+        "lookahead": {
+          "per_macro": 54.47,
+          "within_phase": 52.72,
+          "joined": 52.45,
+          "cases_shorter_within_phase": 84,
+          "cases_shorter_joined": 89,
+          "max_saving_joined": 5
+        },
+        "with_pure": {
+          "per_macro": 54.39,
+          "within_phase": 52.64,
+          "joined": 52.35,
+          "cases_shorter_within_phase": 84,
+          "cases_shorter_joined": 89,
+          "max_saving_joined": 5
+        }
+      }
+    },
+    "selection/evaluation": {
+      "seed": 63714591,
+      "count": 1000,
+      "methods": {
+        "baseline": {
+          "per_macro": 64.364,
+          "within_phase": 62.357,
+          "joined": 62.056,
+          "cases_shorter_within_phase": 780,
+          "cases_shorter_joined": 824,
+          "max_saving_joined": 10
+        },
+        "edge_only": {
+          "per_macro": 66.577,
+          "within_phase": 64.407,
+          "joined": 64.135,
+          "cases_shorter_within_phase": 808,
+          "cases_shorter_joined": 847,
+          "max_saving_joined": 11
+        },
+        "equal_cost": {
+          "per_macro": 63.374,
+          "within_phase": 61.383,
+          "joined": 61.114,
+          "cases_shorter_within_phase": 780,
+          "cases_shorter_joined": 817,
+          "max_saving_joined": 10
+        },
+        "lookahead": {
+          "per_macro": 55.155,
+          "within_phase": 53.302,
+          "joined": 53.008,
+          "cases_shorter_within_phase": 768,
+          "cases_shorter_joined": 804,
+          "max_saving_joined": 10
+        },
+        "with_pure": {
+          "per_macro": 55.008,
+          "within_phase": 53.155,
+          "joined": 52.86,
+          "cases_shorter_within_phase": 770,
+          "cases_shorter_joined": 808,
+          "max_saving_joined": 10
+        }
+      }
+    },
+    "routes/development": {
+      "seed": 20261128,
+      "count": 100,
+      "methods": {
+        "baseline": {
+          "per_macro": 54.47,
+          "within_phase": 52.72,
+          "joined": 52.45,
+          "cases_shorter_within_phase": 84,
+          "cases_shorter_joined": 89,
+          "max_saving_joined": 5
+        },
+        "fixed": {
+          "per_macro": 57.44,
+          "within_phase": 55.5,
+          "joined": 55.2,
+          "cases_shorter_within_phase": 79,
+          "cases_shorter_joined": 82,
+          "max_saving_joined": 8
+        },
+        "dynamic": {
+          "per_macro": 53.07,
+          "within_phase": 51.18,
+          "joined": 51.0,
+          "cases_shorter_within_phase": 83,
+          "cases_shorter_joined": 84,
+          "max_saving_joined": 9
+        },
+        "portfolio": {
+          "per_macro": 51.44,
+          "within_phase": 49.56,
+          "joined": 49.3,
+          "cases_shorter_within_phase": 82,
+          "cases_shorter_joined": 85,
+          "max_saving_joined": 9
+        }
+      }
+    },
+    "routes/evaluation": {
+      "seed": 90473261,
+      "count": 1000,
+      "methods": {
+        "baseline": {
+          "per_macro": 55.222,
+          "within_phase": 53.365,
+          "joined": 53.104,
+          "cases_shorter_within_phase": 749,
+          "cases_shorter_joined": 795,
+          "max_saving_joined": 11
+        },
+        "fixed": {
+          "per_macro": 57.952,
+          "within_phase": 55.793,
+          "joined": 55.528,
+          "cases_shorter_within_phase": 789,
+          "cases_shorter_joined": 822,
+          "max_saving_joined": 11
+        },
+        "dynamic": {
+          "per_macro": 53.191,
+          "within_phase": 51.279,
+          "joined": 51.024,
+          "cases_shorter_within_phase": 757,
+          "cases_shorter_joined": 790,
+          "max_saving_joined": 10
+        },
+        "portfolio": {
+          "per_macro": 51.574,
+          "within_phase": 49.787,
+          "joined": 49.545,
+          "cases_shorter_within_phase": 735,
+          "cases_shorter_joined": 775,
+          "max_saving_joined": 10
+        }
+      }
+    }
+  }
+}

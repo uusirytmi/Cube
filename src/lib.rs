@@ -61,6 +61,14 @@ impl State {
         Ok(())
     }
 
+    /// Enforce the contract of the public solvers, which assume a legal state.
+    #[track_caller]
+    pub(crate) fn assert_legal(&self) {
+        if let Err(reason) = self.validate() {
+            panic!("illegal cube state: {reason}");
+        }
+    }
+
     #[inline]
     pub fn compose(&self, turn: &Self) -> Self {
         Self {

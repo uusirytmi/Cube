@@ -1,8 +1,9 @@
 mod experiment;
 use acm_cube::bootstrap;
-use acm_cube::{frames, parse_word, routes, selection, solver, State, TOKENS};
+use acm_cube::{frames, normalized, parse_word, routes, selection, solver, State, Word, TOKENS};
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
+use std::process::ExitCode;
 
 fn coordinates(text: &str) -> Result<State, String> {
     if text.len() != 40 || !text.is_ascii() {
@@ -91,7 +92,55 @@ fn request(line: &str) -> Result<Value, String> {
     dispatch(&command, coordinates(&encoded)?, &args)
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+const USAGE: &str = "usage: acm-cube solve SCRAMBLE | benchmark --seed N --count N --output DIR [--workers N] | study {verify|summary|route-summary} [CSV] | serve";
+
+fn spelled(word: &[u8]) -> String {
+    let names: Vec<_> = word.iter().map(|&id| TOKENS[id as usize]).collect();
+    names.join(" ")
+}
+
+/// Print every route policy with the same per-macro HTM as the benchmarks,
+/// plus the count after cancelling turns across macro boundaries.
+fn solve_report(scramble: &[u8]) -> Result<String, String> {
+    use std::fmt::Write as _;
+    let state = State::SOLVED.apply(scramble);
+    let results = selection::compare_routes(state);
+    let mut out = String::new();
+    for name in selection::ROUTE_METHODS {
+        let (edge, corner) = &results.methods[name];
+        let edge: Vec<Word> = edge.iter().map(|w| normalized(w)).collect();
+        let corner: Vec<Word> = corner.iter().map(|w| normalized(w)).collect();
+        let moves: Word = edge.iter().chain(&corner).flatten().copied().collect();
+        if state.apply(&moves) != State::SOLVED {
+            return Err(format!("{name} does not solve the scramble"));
+        }
+        let e_htm: usize = edge.iter().map(Vec::len).sum();
+        let c_htm: usize = corner.iter().map(Vec::len).sum();
+        let note = if name == "portfolio" {
+            "; shortest of the three above"
+        } else {
+            ""
+        };
+        let _ = writeln!(
+            out,
+            "{name}  {} HTM (E {e_htm} + C {c_htm}; {} HTM joined across macros{note})",
+            e_htm + c_htm,
+            normalized(&moves).len(),
+        );
+        for (phase, macros) in [("E", &edge), ("C", &corner)] {
+            let words: Vec<_> = macros.iter().map(|w| spelled(w)).collect();
+            let listed = if words.is_empty() {
+                "-".to_owned()
+            } else {
+                words.join(" / ")
+            };
+            let _ = writeln!(out, "  {phase}  {listed}");
+        }
+    }
+    Ok(out)
+}
+
+fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
         Some("benchmark") => experiment::run(args)?,
@@ -99,25 +148,72 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some("serve") => {
             let mut out = io::BufWriter::new(io::stdout().lock());
             for line in io::stdin().lock().lines() {
-                let answer = match request(&line?) { Ok(value) => value, Err(e) => json!({"error":e}) };
+                let answer = match request(&line?) {
+                    Ok(value) => value,
+                    Err(e) => json!({ "error": e }),
+                };
                 writeln!(out, "{answer}")?;
                 out.flush()?;
             }
         }
         Some("solve") => {
-            let word = parse_word(&args.collect::<Vec<_>>().join(" "))?;
-            let results = selection::compare_routes(State::SOLVED.apply(&word));
-            for name in selection::ROUTE_METHODS {
-                let (edge,corner) = &results.methods[name];
-                println!("{name}");
-                for (phase, macros) in [("E",edge),("C",corner)] {
-                    let words: Vec<_> = macros.iter().map(|w| acm_cube::normalized(w).into_iter()
-                        .map(|id| TOKENS[id as usize]).collect::<Vec<_>>().join(" ")).collect();
-                    println!("  {phase}  {}",words.join(" / "));
-                }
+            let scramble = args.collect::<Vec<_>>().join(" ");
+            if scramble.trim().is_empty() {
+                return Err(format!("solve needs a scramble such as \"R U\"\n{USAGE}").into());
             }
+            print!("{}", solve_report(&parse_word(&scramble)?)?);
         }
-        _ => return Err("usage: acm-cube solve [scramble] | benchmark --seed N --count N --output DIR [--workers N] | study {verify|summary|route-summary} [CSV] | serve".into()),
+        _ => return Err(USAGE.into()),
     }
     Ok(())
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn totals(report: &str) -> Vec<(usize, usize)> {
+        report
+            .lines()
+            .filter(|line| !line.starts_with(' '))
+            .map(|line| {
+                let numbers: Vec<usize> = line
+                    .split(|c: char| !c.is_ascii_digit())
+                    .filter_map(|s| s.parse().ok())
+                    .collect();
+                assert_eq!(numbers[0], numbers[1] + numbers[2], "{line}");
+                (numbers[0], numbers[3])
+            })
+            .collect()
+    }
+
+    #[test]
+    fn solve_report_counts_each_policy_and_portfolio_is_shortest() {
+        let report = solve_report(&parse_word("U2 R' F D' B2").unwrap()).unwrap();
+        let counts = totals(&report);
+        assert_eq!(counts.len(), selection::ROUTE_METHODS.len());
+        for &(per_macro, joined) in &counts {
+            assert!(joined <= per_macro);
+        }
+        let portfolio = counts.last().unwrap().0;
+        assert!(counts.iter().all(|&(htm, _)| portfolio <= htm));
+        assert!(report.contains("portfolio  "));
+    }
+
+    #[test]
+    fn solve_report_marks_an_already_solved_scramble() {
+        let report = solve_report(&parse_word("R R'").unwrap()).unwrap();
+        assert!(totals(&report).iter().all(|&counts| counts == (0, 0)));
+        assert!(report.contains("  E  -\n  C  -\n"));
+    }
 }
