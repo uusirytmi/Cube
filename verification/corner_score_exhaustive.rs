@@ -1,5 +1,6 @@
-//! Independent mathematical oracle for the post-cross score. Opt in with
-//! cargo test --release --lib all_post_cross_corner_scores -- --ignored --nocapture
+//! Independent mathematical oracle for the post-cross score. Part of
+//! `cargo test`; about 1 s in release and 6 s in debug builds. Run it alone with
+//! cargo test --release --lib all_post_cross_corner_scores -- --nocapture
 
 use super::corner_score;
 
@@ -90,7 +91,6 @@ fn min_repairs(ones: usize, twos: usize) -> usize {
 }
 
 #[test]
-#[ignore = "checks all 44,089,920 legal post-cross corner states"]
 fn all_post_cross_corner_scores() {
     let states = orientations();
     let mut permutations = 0;

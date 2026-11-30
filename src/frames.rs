@@ -109,7 +109,10 @@ pub fn original_words(index: usize, mut phases: (Phase, Phase)) -> (Phase, Phase
     phases
 }
 
+/// # Panics
+/// If `state` fails [`State::validate`].
 pub fn best_frame_solution(state: State) -> (usize, (Phase, Phase)) {
+    state.assert_legal();
     let mut best = None;
     let mut shortest = usize::MAX;
     // A relabeling preserves cycle lengths and the number of solved edges.

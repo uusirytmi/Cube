@@ -141,8 +141,10 @@ fn build_operations(corners: bool, cyclic: bool) -> Operations {
                     // Encode (gain / raw length, oriented, fixed, -raw length)
                     // exactly using the common denominator of the catalog.
                     let scaled = (fixed + 2 * oriented) * denominator / word.len();
-                    let rank = (((scaled * 4 + oriented) * 4 + fixed) * (max_len + 1) + max_len
-                        - word.len()) as u32;
+                    let rank = ((scaled * 4 + oriented) * 4 + fixed) * (max_len + 1) + max_len
+                        - word.len();
+                    // The shipped catalogs peak at 227,039; a new one must not wrap.
+                    let rank = u32::try_from(rank).expect("placement rank exceeds u32");
                     if rank > best.rank {
                         *best = Choice {
                             rank,
@@ -371,7 +373,12 @@ pub(crate) fn finish_corners(state: State, cyclic: bool) -> Phase {
     result
 }
 
+/// Solve a legal state as raw edge and corner macros.
+///
+/// # Panics
+/// If `state` fails [`State::validate`].
 pub fn solve(state: State, cyclic: bool) -> (Phase, Phase) {
+    state.assert_legal();
     solve_with_turn(state, cyclic, parity_turn(state))
 }
 
