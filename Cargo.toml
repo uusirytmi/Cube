@@ -1,0 +1,14 @@
+[package]
+name = "acm-cube"
+version = "0.6.0"
+edition = "2021"
+rust-version = "1.80"
+
+[dependencies]
+csv = "1.3"
+fs2 = "0.4"
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="550" viewBox="0 0 900 550" role="img" aria-labelledby="title description">
+  <title id="title">UF、DR、UBの3エッジを元の色に戻す</title>
+  <desc id="description">UFの黄と赤はDRへ、DRの青と白はUBへ、UBの緑と白はUFへ移る。各エッジの基準面のステッカーを実線で示す。基準面に届くのは1組目だけなので表は011列。</desc>
+  <style>
+    text { font-family: "Noto Sans CJK JP", "Yu Gothic", sans-serif; fill: #172F39 }
+    .head { font-size: 30px; font-weight: 700 }
+    .subtitle { font-size: 17px }
+    .column { font-size: 16px; font-weight: 700; fill: #405866 }
+    .slot { font-size: 26px; font-weight: 700 }
+    .face { font-size: 20px; font-weight: 500 }
+    .color { font-size: 18px; font-weight: 600 }
+    .digit { font-size: 27px; font-weight: 700 }
+    .arrow { fill: none; stroke: #3E5969; stroke-width: 2.8; marker-end: url(#arrowhead) }
+    .other { stroke-dasharray: 6 4 }
+    .chip { stroke: #60717B; stroke-width: 1 }
+  </style>
+  <defs>
+    <marker id="arrowhead" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0 0 L7 3.5 L0 7 Z" fill="#3E5969"/>
+    </marker>
+  </defs>
+  <rect width="900" height="550" fill="#FFF"/>
+  <text class="head" x="32" y="48">練習例　UF → DR → UB → UF</text>
+  <text class="subtitle" x="32" y="82">実線は、各エッジの基準面（位置名の最初の文字）から出発するステッカー。</text>
+  <rect x="32" y="105" width="836" height="35" rx="3" fill="#EBF1F3"/>
+  <g class="column">
+    <text x="53" y="129">出発位置</text>
+    <text x="170" y="129">操作前の面・色</text>
+    <text x="409" y="129">移動</text>
+    <text x="558" y="129">到着後の面・色</text>
+    <text x="713" y="129">到着位置</text>
+    <text x="811" y="129">判定</text>
+  </g>
+  <g aria-label="UFからDRへ、判定0">
+    <text class="slot" x="69" y="204">UF</text>
+    <text class="face" x="173" y="183">U面</text>
+    <rect class="chip" x="230" y="167" width="20" height="20" rx="3" fill="#F6CE55"/>
+    <text class="color" x="258" y="183">黄</text>
+    <text class="face" x="173" y="221">F面</text>
+    <rect class="chip" x="230" y="205" width="20" height="20" rx="3" fill="#DA655C"/>
+    <text class="color" x="258" y="221">赤</text>
+    <text class="face" x="563" y="183">D面</text>
+    <rect class="chip" x="620" y="167" width="20" height="20" rx="3" fill="#F6CE55"/>
+    <text class="color" x="648" y="183">黄</text>
+    <text class="face" x="563" y="221">R面</text>
+    <rect class="chip" x="620" y="205" width="20" height="20" rx="3" fill="#DA655C"/>
+    <text class="color" x="648" y="221">赤</text>
+    <path class="arrow other" d="M310,215 H350 L493,215 H535"/>
+    <path class="arrow" d="M310,177 H350 L493,177 H535"/>
+    <text class="slot" x="729" y="204">DR</text>
+    <text class="digit" x="824" y="204" text-anchor="middle">0</text>
+  </g>
+  <path d="M32 252 H868" stroke="#D7E0E4" stroke-width="1"/>
+  <g aria-label="DRからUBへ、判定1">
+    <text class="slot" x="69" y="316">DR</text>
+    <text class="face" x="173" y="295">D面</text>
+    <rect class="chip" x="230" y="279" width="20" height="20" rx="3" fill="#4E85CE"/>
+    <text class="color" x="258" y="295">青</text>
+    <text class="face" x="173" y="333">R面</text>
+    <rect class="chip" x="230" y="317" width="20" height="20" rx="3" fill="#FFFFFF"/>
+    <text class="color" x="258" y="333">白</text>
+    <text class="face" x="563" y="295">U面</text>
+    <rect class="chip" x="620" y="279" width="20" height="20" rx="3" fill="#FFFFFF"/>
+    <text class="color" x="648" y="295">白</text>
+    <text class="face" x="563" y="333">B面</text>
+    <rect class="chip" x="620" y="317" width="20" height="20" rx="3" fill="#4E85CE"/>
+    <text class="color" x="648" y="333">青</text>
+    <path class="arrow other" d="M310,327 H350 L493,289 H535"/>
+    <path d="M310,289 H350 L493,327 H535" fill="none" stroke="white" stroke-width="8"/>
+    <path class="arrow" d="M310,289 H350 L493,327 H535"/>
+    <text class="slot" x="729" y="316">UB</text>
+    <text class="digit" x="824" y="316" text-anchor="middle">1</text>
+  </g>
+  <path d="M32 364 H868" stroke="#D7E0E4" stroke-width="1"/>
+  <g aria-label="UBからUFへ、判定1">
+    <text class="slot" x="69" y="428">UB</text>
+    <text class="face" x="173" y="407">U面</text>
+    <rect class="chip" x="230" y="391" width="20" height="20" rx="3" fill="#4EA377"/>
+    <text class="color" x="258" y="407">緑</text>
+    <text class="face" x="173" y="445">B面</text>
+    <rect class="chip" x="230" y="429" width="20" height="20" rx="3" fill="#FFFFFF"/>
+    <text class="color" x="258" y="445">白</text>
+    <text class="face" x="563" y="407">U面</text>
+    <rect class="chip" x="620" y="391" width="20" height="20" rx="3" fill="#FFFFFF"/>
+    <text class="color" x="648" y="407">白</text>
+    <text class="face" x="563" y="445">F面</text>
+    <rect class="chip" x="620" y="429" width="20" height="20" rx="3" fill="#4EA377"/>
+    <text class="color" x="648" y="445">緑</text>
+    <path class="arrow other" d="M310,439 H350 L493,401 H535"/>
+    <path d="M310,401 H350 L493,439 H535" fill="none" stroke="white" stroke-width="8"/>
+    <path class="arrow" d="M310,401 H350 L493,439 H535"/>
+    <text class="slot" x="729" y="428">UF</text>
+    <text class="digit" x="824" y="428" text-anchor="middle">1</text>
+  </g>
+  <path d="M32 476 H868" stroke="#D7E0E4" stroke-width="1"/>
+  <text class="subtitle" x="32" y="514">基準面に着けば 0、もう一方に着けば 1。上から読むと 011。</text>
+</svg>

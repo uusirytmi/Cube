@@ -1,0 +1,23 @@
+{
+  "seed": 20261128,
+  "count": 100,
+  "verified": 100,
+  "method": "cyclic",
+  "mean": {
+    "htm": 74.19,
+    "qtm": 79.58,
+    "e_htm": 35.27,
+    "c_htm": 38.92,
+    "raw_htm": 76.36
+  },
+  "htm": {
+    "min": 54,
+    "median": 75.0,
+    "p90": 86,
+    "p95": 87,
+    "max": 93,
+    "at_most_60": 9
+  },
+  "elapsed_seconds": 0.503,
+  "python": "3.12.14"
+}
