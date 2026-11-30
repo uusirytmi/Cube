@@ -1,0 +1,9 @@
+case,scramble,before,after_A,after_B
+P1,U' R2 D2 L',0,0,3
+P2,L2 U R B,1,3,1
+C1,U2 L2 U R' L,2,3,4
+C2,B U R L' D',0,2,1
+C3,R2 U' L' R',2,4,4
+C4,B U' R2 D2 L' R' B',0,1,3
+C5,U' L' R' D F2,0,0,2
+C6,B' U L2 D2 R L B,0,3,1
