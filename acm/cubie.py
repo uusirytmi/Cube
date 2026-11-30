@@ -20,6 +20,30 @@ class State:
     ep: tuple[int, ...]
     eo: tuple[int, ...]
 
+    def __post_init__(self):
+        # Accept coordinates decoded from JSON without retaining mutable aliases.
+        if not all(type(v) is tuple for v in (self.cp, self.co, self.ep, self.eo)):
+            for key in ("cp", "co", "ep", "eo"):
+                value = getattr(self, key)
+                if isinstance(value, list):
+                    object.__setattr__(self, key, tuple(value))
+                elif not isinstance(value, tuple):
+                    raise ValueError("coordinates must be tuples or lists")
+
+    def validate(self) -> None:
+        """Reject coordinates outside the fixed-centre cube group at public boundaries."""
+        for permutation, orientations, size, modulus in (
+            (self.cp, self.co, 8, 3), (self.ep, self.eo, 12, 2),
+        ):
+            if (len(permutation) != size or any(type(i) is not int for i in permutation)
+                    or set(permutation) != set(range(size))):
+                raise ValueError("invalid piece permutation")
+            if (len(orientations) != size or any(type(i) is not int or not 0 <= i < modulus for i in orientations)
+                    or sum(orientations) % modulus):
+                raise ValueError("invalid piece orientations")
+        if _parity(self.cp) != _parity(self.ep):
+            raise ValueError("permutation parities disagree")
+
 
 SOLVED = State(tuple(range(8)), (0,) * 8, tuple(range(12)), (0,) * 12)
 

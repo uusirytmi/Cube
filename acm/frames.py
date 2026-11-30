@@ -4,8 +4,8 @@ from dataclasses import dataclass
 
 from .catalog import rotated_words
 from .cubie import CORNERS, EDGES, State
-from .reduce import normalized
-from .solver import Phase, solve
+from .native import request, phases
+from .solver import Phase
 
 
 def _slot_map(names, rename):
@@ -63,19 +63,10 @@ FRAMES = tuple(_frames())
 
 
 def best_frame_solution(state: State) -> tuple[Frame, tuple[Phase, Phase]]:
-    """Return the winning frame and raw macros expressed in that frame."""
-    best_length = None
-    for frame in FRAMES:  # identity first; ties retain the first candidate
-        phases = solve(frame.state(state), cyclic=True)
-        # Renaming faces preserves the number of turns after simplification.
-        length = sum(len(normalized(word)) for phase in phases for word in phase)
-        if best_length is None or length < best_length:
-            best_length = length
-            best_frame, best_phases = frame, phases
-    return best_frame, best_phases
+    index, solution = request(state, "frames")
+    return FRAMES[index], phases(solution)
 
 
 def solve_frames(state: State) -> tuple[Phase, Phase]:
-    """Return raw macros of the candidate with least macro-normalized HTM."""
-    frame, phases = best_frame_solution(state)
-    return frame.original_words(phases)
+    frame, solution = best_frame_solution(state)
+    return frame.original_words(solution)
