@@ -1,7 +1,7 @@
 //! Physical-study reports. Missing observations stay missing; recipes are separate from responses.
 use crate::{parse_word, replay::verified_traces, State};
 use csv::ReaderBuilder;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::fs;
 
@@ -27,13 +27,11 @@ const COUNTS: [&str; 6] = [
     "lookups",
 ];
 const ROUTE_STATUS: [&str; 5] = ["ok", "timeout", "stop", "order_error", "setup_error"];
-const CHOICE_STATUS: [&str; 6] = [
-    "ok",
+const CHOICE_INTERRUPTS: [&str; 4] = [
     "execution_error",
     "decision_timeout",
     "execution_timeout",
     "stop",
-    "setup_error",
 ];
 const RULES: [&str; 2] = ["優先", "比較"];
 type Row = HashMap<String, String>;
@@ -69,17 +67,12 @@ fn load_csv<T>(
                 "CSV {line}行目: CSVのデータ列数が見出しと一致しません"
             ));
         }
-        rows.push(
-            parse_row(
-                line,
-                header
-                    .iter()
-                    .zip(record.iter())
-                    .map(|(k, v)| (k.to_owned(), v.to_owned()))
-                    .collect(),
-            )
-            .map_err(|e| format!("CSV {line}行目: {e}"))?,
-        );
+        let row = header
+            .iter()
+            .zip(&record)
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+        rows.push(parse_row(line, row).map_err(|e| format!("CSV {line}行目: {e}"))?);
     }
     Ok(rows)
 }
@@ -105,9 +98,7 @@ fn verify_recipes(recipes_csv: &str, route_recipes_csv: &str) -> ResultS<String>
                 .map(|m| m - m % 3 + 2 - m % 3)
                 .collect();
             let trace = verified_traces(State::SOLVED, &vec![scramble, moves, undo], &vec![])?;
-            let score = (0..12)
-                .filter(|&i| trace[2].ep[i] as usize == i && trace[2].eo[i] == 0)
-                .count();
+            let score = (0..12).filter(|&i| trace[2].edge_solved(i)).count();
             if score as i64 != integer(field(row, key))? {
                 let label = key.strip_prefix("after_").unwrap_or(key);
                 return Err(format!(
@@ -133,7 +124,7 @@ fn verify_recipes(recipes_csv: &str, route_recipes_csv: &str) -> ResultS<String>
                         "middle" => 8,
                         _ => 0,
                     };
-                    if (start..start + 4).any(|s| state.ep[s] as usize != s || state.eo[s] != 0) {
+                    if !(start..start + 4).all(|s| state.edge_solved(s)) {
                         return Err(format!("{} {stage}: エッジ未完成", field(row, "case")));
                     }
                 }
@@ -222,11 +213,12 @@ impl Observation {
     fn value(&self, k: &str) -> Option<f64> {
         self.values.get(k).copied()
     }
-    fn read_time(&mut self, row: &Row, k: &'static str) -> ResultS<()> {
-        if let Some(n) = timing(field(row, k))? {
+    fn read_time(&mut self, row: &Row, k: &'static str) -> ResultS<Option<f64>> {
+        let value = timing(field(row, k))?;
+        if let Some(n) = value {
             self.values.insert(k, n);
         }
-        Ok(())
+        Ok(value)
     }
     fn read_count(&mut self, row: &Row, k: &'static str) -> ResultS<()> {
         let s = field(row, k);
@@ -330,31 +322,29 @@ fn choice_entry(
     let priority = [1, 4, 5].contains(&trial) != (group == 2 || group == 4);
     entry.rule = RULES[usize::from(!priority)].into();
     let choice = field(row, "choice");
-    entry.read_time(row, "decision_s")?;
-    entry.read_time(row, "execution_s")?;
-    let d = entry.value("decision_s");
-    let e = entry.value("execution_s");
-    if !CHOICE_STATUS.contains(&entry.status.as_str()) {
+    let d = entry.read_time(row, "decision_s")?;
+    let e = entry.read_time(row, "execution_s")?;
+    let status = entry.status.as_str();
+    if !matches!(status, "ok" | "setup_error") && !CHOICE_INTERRUPTS.contains(&status) {
         return Err("未定義のstatus".into());
     }
     if !["", "A", "B"].contains(&choice) {
         return Err("choiceは空欄、A、Bのいずれか".into());
     }
     entry.declared = !choice.is_empty();
-    if entry.status != "setup_error" {
+    if status != "setup_error" {
         if !entry.declared
-            && (e.is_some()
-                || ["ok", "execution_error", "execution_timeout"].contains(&entry.status.as_str()))
+            && (e.is_some() || matches!(status, "ok" | "execution_error" | "execution_timeout"))
         {
             return Err("操作の記録には宣言したAまたはBが必要".into());
         }
         if d.is_some_and(|x| x > 60.) || e.is_some_and(|x| x > 30.) {
             return Err("制限時間は認識60秒、操作30秒".into());
         }
-        if entry.status == "decision_timeout" && (entry.declared || d.is_some_and(|x| x != 60.)) {
+        if status == "decision_timeout" && (entry.declared || d.is_some_and(|x| x != 60.)) {
             return Err("認識時間切れは未宣言の60秒".into());
         }
-        if entry.status == "execution_timeout" && e.is_some_and(|x| x != 30.) {
+        if status == "execution_timeout" && e.is_some_and(|x| x != 30.) {
             return Err("操作時間切れは宣言後30秒".into());
         }
     }
@@ -414,13 +404,38 @@ fn general(x: f64) -> String {
         trim(format!("{x:.precision$}"))
     }
 }
-fn observed(rows: &[&Observation], key: &str) -> (String, usize) {
-    let v: Vec<_> = rows.iter().filter_map(|r| r.value(key)).collect();
-    let count = v.len();
-    (
-        median(v).map(general).unwrap_or_else(|| "未観測".into()),
-        count,
-    )
+fn observed(rows: &[&Observation], key: &str, missing: &str) -> String {
+    let values: Vec<_> = rows.iter().filter_map(|r| r.value(key)).collect();
+    let count = values.len();
+    match median(values) {
+        Some(value) => format!("{} (n={count})", general(value)),
+        None => missing.into(),
+    }
+}
+
+#[derive(Default)]
+struct TrialGroup<'a> {
+    started: Vec<&'a Observation>,
+    completed: Vec<&'a Observation>,
+    statuses: HashMap<&'a str, usize>,
+}
+
+fn trial_groups<'a, K: Ord>(
+    rows: &'a [Observation],
+    key: impl Fn(&'a Observation) -> K,
+) -> BTreeMap<K, TrialGroup<'a>> {
+    let mut groups = BTreeMap::<K, TrialGroup>::new();
+    for row in rows {
+        let group = groups.entry(key(row)).or_default();
+        *group.statuses.entry(&row.status).or_default() += 1;
+        if row.status != "setup_error" {
+            group.started.push(row);
+        }
+        if row.status == "ok" {
+            group.completed.push(row);
+        }
+    }
+    groups
 }
 
 fn choice_report(rows: &[Observation], participants: usize) -> String {
@@ -428,48 +443,30 @@ fn choice_report(rows: &[Observation], participants: usize) -> String {
         return "実機記録0件。時間・誤認率・条件差は算出できません。\n".into();
     }
     let mut out = format!("参加者{}人、記録{}件。\n", participants, rows.len());
-    let mut modes = Vec::new();
-    for r in rows {
-        if !modes.contains(&r.mode.as_str()) {
-            modes.push(r.mode.as_str());
+    let mut groups = trial_groups(rows, |r| (r.mode.as_str(), r.rule.as_str()));
+    let mut printed = HashSet::new();
+    for row in rows {
+        let mode = row.mode.as_str();
+        if !printed.insert(mode) {
+            continue;
         }
-    }
-    for mode in modes {
         writeln!(out, "{mode}").unwrap();
         let mut by_person: HashMap<&str, [Vec<f64>; 2]> = HashMap::new();
-        for (i, rule) in RULES.iter().enumerate() {
-            let group: Vec<_> = rows
-                .iter()
-                .filter(|r| r.mode == mode && r.rule == *rule)
-                .collect();
-            let valid: Vec<_> = group
-                .iter()
-                .copied()
-                .filter(|r| r.status != "setup_error")
-                .collect();
-            let ok: Vec<_> = valid.iter().copied().filter(|r| r.status == "ok").collect();
-            let declared = valid.iter().filter(|r| r.declared).count();
-            let wrong = valid.iter().filter(|r| r.wrong).count();
+        for (i, rule) in RULES.into_iter().enumerate() {
+            let group = groups.remove(&(mode, rule)).unwrap_or_default();
+            let declared = group.started.iter().filter(|r| r.declared).count();
+            let wrong = group.started.iter().filter(|r| r.wrong).count();
             writeln!(
                 out,
                 "{rule}: 有効開始{}件、手順完遂{}件、宣言の誤認 {wrong}/{declared}、設営ミス{}件",
-                valid.len(),
-                ok.len(),
-                group.len() - valid.len()
+                group.started.len(),
+                group.completed.len(),
+                group.statuses.get("setup_error").unwrap_or(&0)
             )
             .unwrap();
-            for status in [
-                "execution_error",
-                "decision_timeout",
-                "execution_timeout",
-                "stop",
-            ] {
-                writeln!(
-                    out,
-                    "  {status}: {}",
-                    valid.iter().filter(|r| r.status == status).count()
-                )
-                .unwrap();
+            for status in CHOICE_INTERRUPTS {
+                let count = group.statuses.get(status).unwrap_or(&0);
+                writeln!(out, "  {status}: {count}").unwrap();
             }
             for (label, key) in [
                 ("認識秒", "decision_s"),
@@ -477,10 +474,10 @@ fn choice_report(rows: &[Observation], participants: usize) -> String {
                 ("持ち替え", "regrips"),
                 ("完成エッジ増加数", "gain"),
             ] {
-                let (value, n) = observed(&ok, key);
-                writeln!(out, "  完遂試行の{label} 中央値 {value} (n={n})").unwrap();
+                let value = observed(&group.completed, key, "未観測 (n=0)");
+                writeln!(out, "  完遂試行の{label} 中央値 {value}").unwrap();
             }
-            for r in ok {
+            for r in group.completed {
                 if let Some(t) = r.value("decision_s") {
                     by_person.entry(&r.pid).or_default()[i].push(t);
                 }
@@ -511,18 +508,9 @@ fn route_report(rows: &[Observation], participants: usize) -> String {
         return "全体ルートの実機記録0件。時間・暗記負荷・参照回数・条件差は未測定です。\n".into();
     }
     let mut out = format!("全体ルート参加者{participants}人、記録{}件。\n", rows.len());
-    let groups: BTreeSet<_> = rows.iter().map(|r| (&r.mode, &r.case, &r.rule)).collect();
-    for (mode, case, route) in groups {
-        let group: Vec<_> = rows
-            .iter()
-            .filter(|r| (&r.mode, &r.case, &r.rule) == (mode, case, route))
-            .collect();
-        let valid: Vec<_> = group
-            .iter()
-            .copied()
-            .filter(|r| r.status != "setup_error")
-            .collect();
-        let complete: Vec<_> = valid.iter().copied().filter(|r| r.status == "ok").collect();
+    for ((mode, case, route), group) in trial_groups(rows, |r| (&r.mode, &r.case, &r.rule)) {
+        let valid = &group.started;
+        let complete = &group.completed;
         writeln!(
             out,
             "{mode} {case} {route}　有効開始{}件、クロス完成{}件",
@@ -538,31 +526,24 @@ fn route_report(rows: &[Observation], participants: usize) -> String {
             "  {}",
             ROUTE_STATUS
                 .iter()
-                .map(|s| format!("{s} {}件", group.iter().filter(|r| r.status == *s).count()))
+                .map(|s| format!("{s} {}件", group.statuses.get(s).unwrap_or(&0)))
                 .collect::<Vec<_>>()
                 .join("、")
         )
         .unwrap();
         for (label, keys, subset) in [
-            ("完遂時の累積秒", &TIMES[..6], &complete),
-            ("完遂時のコーナー秒", &["corner_s"][..], &complete),
+            ("完遂時の累積秒", &TIMES[..6], complete),
+            ("完遂時のコーナー秒", &["corner_s"][..], complete),
             (
                 "有効試行の観測回数",
                 &["regrips_e", "regrips_c", "errors_e", "errors_c", "lookups"][..],
-                &valid,
+                valid,
             ),
-            ("有効試行の主観評価", &["memory_load"][..], &valid),
+            ("有効試行の主観評価", &["memory_load"][..], valid),
         ] {
             let values: Vec<_> = keys
                 .iter()
-                .map(|k| {
-                    let (v, n) = observed(subset, k);
-                    if n == 0 {
-                        format!("{k}={v}")
-                    } else {
-                        format!("{k}={v} (n={n})")
-                    }
-                })
+                .map(|k| format!("{k}={}", observed(subset, k, "未観測")))
                 .collect();
             writeln!(out, "  {label}の中央値　{}", values.join("　")).unwrap();
         }

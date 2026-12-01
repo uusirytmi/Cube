@@ -120,7 +120,8 @@ pub(super) fn save(output: &Path, cases: &[Case], summary: &Value) -> Result<()>
     let result = (|| -> Result<()> {
         let mut rows = BufWriter::new(File::create(stage.join(FILES[0]))?);
         for row in cases {
-            writeln!(rows, "{}", row.json_line())?;
+            serde_json::to_writer(&mut rows, row)?;
+            writeln!(rows)?;
         }
         rows.flush()?;
         rows.get_ref().sync_all()?;

@@ -55,7 +55,7 @@ type CandidateGroups = HashMap<([u8; 12], [u8; 12]), Vec<Candidate>>;
 
 /// Normalized witnesses of a directed edge cycle. Equal-length words follow
 /// the Python reference's lexical ordering of face-turn strings.
-pub(crate) fn candidates(effect: &State, include_pure: bool) -> &'static [Candidate] {
+pub fn candidates(effect: &State, include_pure: bool) -> Option<&'static [Candidate]> {
     static ALPHA: OnceLock<CandidateGroups> = OnceLock::new();
     static WITH_PURE: OnceLock<CandidateGroups> = OnceLock::new();
     let cache = if include_pure { &WITH_PURE } else { &ALPHA };
@@ -82,7 +82,7 @@ pub(crate) fn candidates(effect: &State, include_pure: bool) -> &'static [Candid
         assert!(input.0.is_empty(), "extra bytes in edge candidates");
         groups
     });
-    &groups[&(effect.ep, effect.eo)]
+    groups.get(&(effect.ep, effect.eo)).map(Vec::as_slice)
 }
 
 #[cfg(test)]
@@ -100,7 +100,7 @@ mod tests {
         let mut mixed = 0;
         for word in catalog(false, true) {
             let key = State::SOLVED.apply(word);
-            let group = candidates(&key, true);
+            let group = candidates(&key, true).unwrap();
             for candidate in group {
                 assert_eq!(candidate.effect.ep, key.ep);
                 assert_eq!(candidate.effect.eo, key.eo);
@@ -116,7 +116,7 @@ mod tests {
                                 .le(b.iter().map(|&m| TOKENS[m as usize])))
                 );
             }
-            alpha += candidates(&key, false).len();
+            alpha += candidates(&key, false).unwrap().len();
             mixed += group.len();
         }
         assert_eq!((alpha, mixed), (22800, 24072));

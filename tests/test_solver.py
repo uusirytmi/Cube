@@ -4,7 +4,7 @@ from itertools import combinations
 from random import Random
 
 from acm.cubie import SOLVED, apply, random_state
-from acm.solver import _operations, solve
+from acm.solver import solve
 from acm.stickers import replay
 
 
@@ -38,30 +38,25 @@ class SolverTests(unittest.TestCase):
             self.assert_replays(replace(SOLVED, co=(value,) * 3 + (0,) * 5))
 
     def test_all_orientation_witnesses(self):
-        for phase, n in (("E", 12), ("C", 8)):
-            expected = set()
-            for a, b in combinations(range(n), 2):
-                if phase == "E":
-                    expected.add(((a, 1), (b, 1)))
-                else:
-                    expected.update([((a, 1), (b, 2)), ((a, 2), (b, 1))])
-            if phase == "C":
-                for slots in combinations(range(n), 3):
-                    for value in (1, 2):
-                        expected.add(tuple((i, value) for i in slots))
-            _, repairs = _operations(phase)
-            self.assertEqual(set(repairs), expected)
-            for changes, (length, words) in repairs.items():
-                first, second = words
-                self.assertEqual(length, len(first) + len(second))
-                result = apply(SOLVED, first + second)
-                effect = [0] * n
-                for i, value in changes:
-                    effect[i] = value
-                if phase == "E":
-                    self.assertEqual((result.ep, result.eo), (SOLVED.ep, tuple(effect)))
-                else:
-                    self.assertEqual(result, replace(SOLVED, co=tuple(effect)))
+        # Exercise each legal repair through the production solver and check
+        # the two returned macros on the independent sticker model.
+        for field, size, twists in (("eo", 12, [(1, 1)]),
+                                    ("co", 8, [(1, 2), (2, 1), (1, 1, 1), (2, 2, 2)])):
+            for changes in twists:
+                for slots in combinations(range(size), len(changes)):
+                    orientation = [0] * size
+                    for i, twist in zip(slots, changes):
+                        orientation[i] = twist
+                    initial = replace(SOLVED, **{field: tuple(orientation)})
+                    for cyclic in (False, True):
+                        edge, corner = solve(initial, cyclic=cyclic)
+                        repair = edge if field == "eo" else corner
+                        self.assertEqual(len(repair), 2, (field, slots, changes, cyclic))
+                        boundary = replay(initial, repair[0] + repair[1])
+                        self.assertEqual((boundary.ep, boundary.eo), (SOLVED.ep, SOLVED.eo))
+                        if field == "co":
+                            self.assertEqual(edge, ())
+                            self.assertEqual(boundary, SOLVED)
 
     def test_uniform_states(self):
         rng = Random(9821)

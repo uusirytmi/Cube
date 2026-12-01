@@ -10,6 +10,12 @@ from threading import Lock
 from .cubie import MOVES
 
 ROOT = Path(__file__).resolve().parents[1]
+ROUTE_METHODS = ("baseline", "fixed", "dynamic", "portfolio")
+ROUTE_COUNTER_KEYS = tuple(
+    f"{arm}_{key}" for arm in ("fixed", "dynamic")
+    for key in ("expanded", "corner_solves", "decisions", "position_candidates", "flip_candidates", "routes")
+)
+ROUTE_TIMING_KEYS = ("baseline_seconds", "fixed_seconds", "dynamic_seconds")
 _lock = Lock()
 _process = None
 _finalizer = None
@@ -94,15 +100,12 @@ def phases(data):
 def compare_native(state, command, diagnostics=None, pure=True):
     methods, counts, seconds = request(state, command, pure)
     if command == "routes":
-        names = ("baseline", "fixed", "dynamic", "portfolio")
-        count_keys = [f"{name}_{k}" for name in ("fixed", "dynamic") for k in
-                      ("expanded", "corner_solves", "decisions", "position_candidates", "flip_candidates", "routes")]
+        names, count_keys, timing_keys = ROUTE_METHODS, ROUTE_COUNTER_KEYS, ROUTE_TIMING_KEYS
     else:
         names = ("baseline", "edge_only", "equal_cost", "lookahead", "with_pure")
         count_keys = ("expanded", "corner_solves")
+        timing_keys = ("baseline_seconds", "selection_seconds", "pure_seconds")
     if diagnostics is not None:
-        diagnostics.update((k,counts[k]) for k in count_keys)
-        keys = (("baseline_seconds", "fixed_seconds", "dynamic_seconds") if command == "routes"
-                else ("baseline_seconds", "selection_seconds", "pure_seconds"))
-        diagnostics.update((k, seconds[k]) for k in keys)
+        diagnostics.update((k, counts[k]) for k in count_keys)
+        diagnostics.update((k, seconds[k]) for k in timing_keys)
     return {name: phases(methods[name]) for name in names if name in methods}

@@ -1,9 +1,8 @@
 //! Physical-frame edge routes used by the fixed-order and dynamic policies.
 
-use crate::solver::{operations, parity_turn, Cycle};
-use crate::{normalized, Phase, State, Word, TOKENS};
+use crate::solver::{operations, orientation_repairs, parity_turn, Cycle, Repair};
+use crate::{normalized, Phase, State, Word};
 use std::cmp::{Ordering, Reverse};
-use std::collections::HashMap;
 use std::sync::OnceLock;
 
 pub const ROUTE_LIMIT: usize = 4;
@@ -31,24 +30,17 @@ fn contains(mask: u16, slot: usize) -> bool {
 }
 
 fn done(state: &State, goal: u16) -> bool {
-    (0..12).all(|i| !contains(goal, i) || (state.ep[i] as usize == i && state.eo[i] == 0))
+    (0..12).all(|i| !contains(goal, i) || state.edge_solved(i))
 }
 
 struct Flip {
     pair: [usize; 2],
-    cost: usize,
-    words: [Word; 2],
+    repair: Repair,
 }
 
 struct Permitted {
     cycles: Vec<Cycle>,
     flips: Vec<Flip>,
-}
-
-fn word_cmp(left: &Word, right: &Word) -> Ordering {
-    left.iter()
-        .map(|&m| TOKENS[m as usize])
-        .cmp(right.iter().map(|&m| TOKENS[m as usize]))
 }
 
 fn build_permitted(locked: u16) -> Permitted {
@@ -66,42 +58,14 @@ fn build_permitted(locked: u16) -> Permitted {
                 .collect(),
         })
         .collect();
-    let by_permutation: HashMap<_, _> = cycles.iter().map(|c| ((c.slots, c.sources), c)).collect();
-    let mut flips: Vec<Flip> = Vec::new();
-    let mut flip_index = HashMap::new();
-    for c in &cycles {
-        let order = c
-            .slots
-            .map(|i| c.sources.iter().position(|&j| j == i).unwrap());
-        let reverse = by_permutation[&(c.slots, order.map(|j| c.slots[j]))];
-        for (delta, first) in &c.variants {
-            for (undo_delta, second) in &reverse.variants {
-                let mut changed = (0..3).filter(|&i| delta[order[i]] != undo_delta[i]);
-                let Some(a) = changed.next() else { continue };
-                // An even edge flip on at most three slots changes exactly two.
-                let pair = [c.slots[a], c.slots[changed.next().unwrap()]];
-                let cost = first.len() + second.len();
-                if let Some(&index) = flip_index.get(&pair) {
-                    let old: &mut Flip = &mut flips[index];
-                    let order = cost
-                        .cmp(&old.cost)
-                        .then_with(|| word_cmp(first, &old.words[0]))
-                        .then_with(|| word_cmp(second, &old.words[1]));
-                    if order.is_lt() {
-                        old.cost = cost;
-                        old.words = [first.clone(), second.clone()];
-                    }
-                } else {
-                    flip_index.insert(pair, flips.len());
-                    flips.push(Flip {
-                        pair,
-                        cost,
-                        words: [first.clone(), second.clone()],
-                    });
-                }
-            }
-        }
-    }
+    let flips = orientation_repairs(&cycles, 2, true)
+        .into_iter()
+        .map(|(key, repair)| {
+            // A nonidentity pure edge action supported on three slots flips two.
+            let pair = [key.trailing_zeros() as usize / 2, key.ilog2() as usize / 2];
+            Flip { pair, repair }
+        })
+        .collect();
     Permitted { cycles, flips }
 }
 
@@ -129,29 +93,13 @@ struct Rank {
     all: usize,
 }
 
-impl Ord for Rank {
+impl Rank {
     fn cmp(&self, other: &Self) -> Ordering {
-        // These small rational scores have the same ordering as Python floats.
-        (
-            self.gain * other.cost,
-            self.correct,
-            self.target,
-            self.all,
-            Reverse(self.cost),
-        )
-            .cmp(&(
-                other.gain * self.cost,
-                other.correct,
-                other.target,
-                other.all,
-                Reverse(other.cost),
-            ))
-    }
-}
-
-impl PartialOrd for Rank {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
+        // Compare the primary fractions exactly, then the shared tie fields.
+        let tie = |r: &Rank| (r.correct, r.target, r.all, Reverse(r.cost));
+        (self.gain * other.cost)
+            .cmp(&(other.gain * self.cost))
+            .then_with(|| tie(self).cmp(&tie(other)))
     }
 }
 
@@ -193,7 +141,7 @@ fn choices(
                     target: num_target,
                     all: num_fixed + 2 * all_correct,
                 };
-                if best.as_ref().map_or(true, |(old, _)| rank > *old) {
+                if best.as_ref().map_or(true, |(old, _)| rank.cmp(old).is_gt()) {
                     best = Some((rank, std::slice::from_ref(word)));
                 }
             }
@@ -209,12 +157,12 @@ fn choices(
             counts.flip_candidates += 1;
             let rank = Rank {
                 gain,
-                cost: flip.cost,
+                cost: flip.repair.cost,
                 correct: gain,
                 target: 0,
                 all: 0,
             };
-            ranked.push((rank, &flip.words));
+            ranked.push((rank, &flip.repair.words));
         }
     }
     assert!(
@@ -222,7 +170,7 @@ fn choices(
         "no improving edge action for this state"
     );
     // Stable sort retains the first catalog entry on exact ranking ties.
-    ranked.sort_by_key(|&(rank, _)| Reverse(rank));
+    ranked.sort_by(|a, b| b.0.cmp(&a.0));
     ranked
         .into_iter()
         .take(limit)
