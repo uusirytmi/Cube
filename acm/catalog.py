@@ -10,6 +10,7 @@ ALPHA = ("U'", "R", "U", "R'")
 BETA = ("R'", "D", "R", "U", "R'", "D'", "R", "U'")
 Effect = tuple[tuple[int, ...], tuple[int, ...]]
 Word = tuple[str, ...]
+_SETUP_TURNS = tuple((m, apply_move(SOLVED, m), inverse((m,))[0]) for m in MOVES)
 
 
 def rotated_words(word: Word):
@@ -43,6 +44,13 @@ def _cores(base: Word, cyclic: bool):
             yield inverse(word)
 
 
+def _conjugates(state: State, word: Word, *, skip_face=None):
+    """Wrap a witness in one setup turn and its inverse, in MOVES order."""
+    for move, turn, undo in _SETUP_TURNS:
+        if move[0] != skip_face:
+            yield (move, *word, undo), apply_move(compose(turn, state), undo)
+
+
 @cache
 def catalog(phase: str, cyclic: bool = False) -> dict[Effect, Word]:
     """Return raw setup + core + inverted setup words, indexed by effect.
@@ -63,14 +71,11 @@ def catalog(phase: str, cyclic: bool = False) -> dict[Effect, Word]:
             words[key] = word
             frontier.append((state, word))
 
-    turns = [(m, apply_move(SOLVED, m), inverse((m,))[0]) for m in MOVES]
     while frontier:
         state, word = frontier.popleft()
-        for move, turn_state, undo in turns:
-            conjugate = apply_move(compose(turn_state, state), undo)
+        for witness, conjugate in _conjugates(state, word):
             key = _effect(conjugate, phase)
             if key not in words:
-                witness = (move, *word, undo)
                 words[key] = witness
                 frontier.append((conjugate, witness))
     return words

@@ -1,52 +1,74 @@
-//! Measure the four route policies on a single freshly solved state.
+//! Verified per-macro measurements shared by the solver report and the v0.5 benchmark.
 
 use crate::replay::verified_traces;
 use crate::selection::{compare_routes, ROUTE_METHODS};
 use crate::{normalized, Phase, State, TOKENS};
-use serde_json::{json, Map, Value};
+use serde::{Serialize, Serializer};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
-fn phase_strings(phase: &Phase) -> Vec<String> {
-    phase
-        .iter()
-        .map(|word| {
-            word.iter()
-                .map(|&token| TOKENS[token as usize])
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
-        .collect()
+#[derive(PartialEq, Serialize)]
+pub struct MethodRecord {
+    pub phase_e: Vec<String>,
+    pub phase_c: Vec<String>,
+    pub e_htm: i64,
+    pub c_htm: i64,
+    pub htm: i64,
+    pub qtm: i64,
 }
 
-fn measure(state: State, phases: &(Phase, Phase)) -> Result<(Value, Vec<State>), String> {
+pub fn measure(
+    state: State,
+    phases: &(Phase, Phase),
+) -> Result<(MethodRecord, Vec<State>), String> {
     let edge: Phase = phases.0.iter().map(|word| normalized(word)).collect();
     let corner: Phase = phases.1.iter().map(|word| normalized(word)).collect();
     let trace = verified_traces(state, &edge, &corner)?;
-    let e_htm: usize = edge.iter().map(Vec::len).sum();
-    let c_htm: usize = corner.iter().map(Vec::len).sum();
+    let e_htm = edge.iter().map(Vec::len).sum::<usize>() as i64;
+    let c_htm = corner.iter().map(Vec::len).sum::<usize>() as i64;
     let htm = e_htm + c_htm;
     let halves = edge
         .iter()
         .chain(&corner)
         .flatten()
         .filter(|&&token| TOKENS[token as usize].ends_with('2'))
-        .count();
-    let row = json!({
-        "phase_e": phase_strings(&edge), "phase_c": phase_strings(&corner),
-        "e_htm": e_htm, "c_htm": c_htm, "htm": htm, "qtm": htm + halves,
-    });
-    Ok((row, trace))
+        .count() as i64;
+    let spell = |phase: &Phase| {
+        phase
+            .iter()
+            .map(|word| {
+                word.iter()
+                    .map(|&t| TOKENS[t as usize])
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect()
+    };
+    Ok((
+        MethodRecord {
+            phase_e: spell(&edge),
+            phase_c: spell(&corner),
+            e_htm,
+            c_htm,
+            htm,
+            qtm: htm + halves,
+        },
+        trace,
+    ))
 }
 
-fn fixed_boundaries(trace: &[State]) -> Result<Value, String> {
-    let mut result = Map::new();
-    // UR..UB are 0..4, DR..DB are 4..8, and FR..BR are 8..12.
-    for (stage, slots) in [("d", 4..8), ("d_middle", 4..12), ("all_edges", 0..12)] {
+#[derive(Serialize)]
+pub struct Boundaries {
+    pub d: usize,
+    pub d_middle: usize,
+    pub all_edges: usize,
+}
+
+fn fixed_boundaries(trace: &[State]) -> Result<Boundaries, String> {
+    let first_stable = |stage: &str, slots: std::ops::Range<usize>| {
         let mut first = None;
         for (index, state) in trace.iter().enumerate() {
-            if slots
-                .clone()
-                .all(|i| state.ep[i] == i as u8 && state.eo[i] == 0)
-            {
+            if slots.clone().all(|i| state.edge_solved(i)) {
                 first.get_or_insert(index);
             } else if let Some(earlier) = first {
                 return Err(format!(
@@ -54,20 +76,58 @@ fn fixed_boundaries(trace: &[State]) -> Result<Value, String> {
                 ));
             }
         }
-        result.insert(
-            stage.into(),
-            json!(first.ok_or_else(|| format!("fixed {stage} never completed"))?),
-        );
-    }
-    Ok(Value::Object(result))
+        first.ok_or_else(|| format!("fixed {stage} never completed"))
+    };
+    Ok(Boundaries {
+        d: first_stable("d", 4..8)?,
+        d_middle: first_stable("d_middle", 4..12)?,
+        all_edges: first_stable("all_edges", 0..12)?,
+    })
 }
 
-/// Return the verified records and observed search counters/timers. The caller
-/// supplies its own seed, case number, and original state when saving a sample.
-pub fn route_case(state: State) -> Result<Value, String> {
+// Archive insertion order is part of the v0.5 JSONL format.
+fn ordered_methods<S: Serializer>(
+    methods: &BTreeMap<&str, MethodRecord>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_map(ROUTE_METHODS.map(|arm| (arm, &methods[arm])))
+}
+
+fn ordered_counts<S: Serializer>(
+    counts: &BTreeMap<String, usize>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let fields = [
+        "expanded",
+        "corner_solves",
+        "decisions",
+        "position_candidates",
+        "flip_candidates",
+        "routes",
+    ];
+    let keys = ["fixed", "dynamic"]
+        .into_iter()
+        .flat_map(|arm| fields.map(|key| format!("{arm}_{key}")));
+    serializer.collect_map(keys.map(|key| {
+        let value = counts[&key];
+        (key, value)
+    }))
+}
+
+#[derive(Serialize)]
+pub struct RouteRecord {
+    #[serde(serialize_with = "ordered_methods")]
+    pub methods: BTreeMap<&'static str, MethodRecord>,
+    pub fixed_boundaries: Boundaries,
+    pub fixed_dynamic_edges_differ: bool,
+    #[serde(serialize_with = "ordered_counts")]
+    pub diagnostics: BTreeMap<String, usize>,
+}
+
+pub fn measure_routes(state: State) -> Result<(RouteRecord, BTreeMap<String, f64>), String> {
     state.validate()?;
     let selection = compare_routes(state);
-    let mut results = Map::new();
+    let mut methods = BTreeMap::new();
     let mut fixed = Vec::new();
     let mut dynamic = Vec::new();
     for name in ROUTE_METHODS {
@@ -78,28 +138,31 @@ pub fn route_case(state: State) -> Result<Value, String> {
             "dynamic" => dynamic = trace,
             _ => {}
         }
-        results.insert(name.into(), row);
+        methods.insert(name, row);
     }
-
-    let portfolio = &results["portfolio"];
-    let arms = [&results["baseline"], &results["fixed"], &results["dynamic"]];
-    if !arms.contains(&portfolio)
-        || arms
-            .iter()
-            .any(|arm| arm["htm"].as_u64() < portfolio["htm"].as_u64())
-    {
+    let portfolio = &methods["portfolio"];
+    let arms = [&methods["baseline"], &methods["fixed"], &methods["dynamic"]];
+    if !arms.contains(&portfolio) || arms.iter().any(|arm| arm.htm < portfolio.htm) {
         return Err("portfolio must select a shortest measured candidate".into());
     }
-    let edge_coords = |s: &State| (s.ep, s.eo);
-    let differs = fixed
-        .iter()
-        .map(edge_coords)
-        .ne(dynamic.iter().map(edge_coords));
-    Ok(json!({
-        "methods": results, "fixed_boundaries": fixed_boundaries(&fixed)?,
-        "fixed_dynamic_edges_differ": differs, "diagnostics": selection.counts,
-        "seconds": selection.seconds,
-    }))
+    let edges = |s: &State| (s.ep, s.eo);
+    Ok((
+        RouteRecord {
+            methods,
+            fixed_boundaries: fixed_boundaries(&fixed)?,
+            fixed_dynamic_edges_differ: fixed.iter().map(edges).ne(dynamic.iter().map(edges)),
+            diagnostics: selection.counts,
+        },
+        selection.seconds,
+    ))
+}
+
+/// Wire response includes measured durations; archived case rows omit them.
+pub fn route_case(state: State) -> Result<Value, String> {
+    let (record, seconds) = measure_routes(state)?;
+    let mut wire = json!(record);
+    wire["seconds"] = json!(seconds);
+    Ok(wire)
 }
 
 #[cfg(test)]
@@ -112,7 +175,7 @@ mod tests {
         let solved = State::SOLVED;
         let shifted = solved.apply(&parse_word("D").unwrap());
         assert_eq!(
-            fixed_boundaries(&[shifted, solved]).unwrap(),
+            json!(fixed_boundaries(&[shifted, solved]).unwrap()),
             json!({"d": 1, "d_middle": 1, "all_edges": 1})
         );
         assert!(fixed_boundaries(&[solved, shifted, solved]).is_err());

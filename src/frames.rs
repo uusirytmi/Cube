@@ -4,19 +4,12 @@ use std::collections::VecDeque;
 use std::sync::OnceLock;
 
 use crate::{
-    normalized,
+    phase_htm,
     solver::{parity_options, solve_with_turn},
-    Phase, State,
+    Phase, State, CORNERS, EDGES,
 };
 
 const FACES: &[u8; 6] = b"URFDLB";
-const CORNERS: [&[u8]; 8] = [
-    b"URF", b"UFL", b"ULB", b"UBR", b"DFR", b"DLF", b"DBL", b"DRB",
-];
-const EDGES: [&[u8]; 12] = [
-    b"UR", b"UF", b"UL", b"UB", b"DR", b"DF", b"DL", b"DB", b"FR", b"FL", b"BL", b"BR",
-];
-
 struct Frame {
     backwards: [u8; 18],
     corners: [(usize, u8); 8],
@@ -27,12 +20,12 @@ fn face_id(c: u8) -> usize {
     FACES.iter().position(|&f| c == f).unwrap()
 }
 
-fn slot_map<const N: usize>(names: &[&[u8]; N], rename: &[usize; 6]) -> [(usize, u8); N] {
+fn slot_map<const N: usize, const STICKERS: usize>(
+    names: &[[u8; STICKERS]; N],
+    rename: &[usize; 6],
+) -> [(usize, u8); N] {
     std::array::from_fn(|old| {
-        let renamed: Vec<_> = names[old]
-            .iter()
-            .map(|&f| FACES[rename[face_id(f)]])
-            .collect();
+        let renamed = names[old].map(|f| FACES[rename[face_id(f)]]);
         let new = names
             .iter()
             .position(|slot| renamed.iter().all(|face| slot.contains(face)))
@@ -127,12 +120,7 @@ pub fn best_frame_solution(state: State) -> (usize, (Phase, Phase)) {
             .into_iter()
             .collect();
         let phases = solve_with_turn(frame_state(i, state), true, turn);
-        let htm = phases
-            .0
-            .iter()
-            .chain(&phases.1)
-            .map(|w| normalized(w).len())
-            .sum();
+        let htm = phase_htm(&phases.0) + phase_htm(&phases.1);
         if htm < shortest {
             shortest = htm;
             best = Some((i, phases));

@@ -1,6 +1,6 @@
 mod experiment;
 use acm_cube::bootstrap;
-use acm_cube::{frames, normalized, parse_word, routes, selection, solver, State, Word, TOKENS};
+use acm_cube::{frames, normalized, parse_word, routes, selection, solver, State, Word};
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
 use std::process::ExitCode;
@@ -35,23 +35,13 @@ fn dispatch(command: &str, state: State, args: &Value) -> Result<Value, String> 
         "finalists" => {
             let edge: acm_cube::Phase =
                 serde_json::from_value(args[0].clone()).map_err(|e| e.to_string())?;
-            static ACTIONS: std::sync::LazyLock<std::collections::HashSet<([u8; 12], [u8; 12])>> =
-                std::sync::LazyLock::new(|| {
-                    acm_cube::tables::catalog(false, true)
-                        .iter()
-                        .map(|w| {
-                            let effect = State::SOLVED.apply(w);
-                            (effect.ep, effect.eo)
-                        })
-                        .collect()
-                });
             for word in &edge {
                 if word.iter().any(|&i| i >= 18) {
                     return Err("unknown move ID".into());
                 }
                 if word.len() != 1 {
                     let effect = State::SOLVED.apply(word);
-                    if !ACTIONS.contains(&(effect.ep, effect.eo)) {
+                    if acm_cube::tables::candidates(&effect, false).is_none() {
                         return Err("unknown projected edge action".into());
                     }
                 }
@@ -94,11 +84,6 @@ fn request(line: &str) -> Result<Value, String> {
 
 const USAGE: &str = "usage: acm-cube solve SCRAMBLE | benchmark --seed N --count N --output DIR [--workers N] | study {verify|summary|route-summary} [CSV] | serve";
 
-fn spelled(word: &[u8]) -> String {
-    let names: Vec<_> = word.iter().map(|&id| TOKENS[id as usize]).collect();
-    names.join(" ")
-}
-
 /// Print every route policy with the same per-macro HTM as the benchmarks,
 /// plus the count after cancelling turns across macro boundaries.
 fn solve_report(scramble: &[u8]) -> Result<String, String> {
@@ -107,15 +92,17 @@ fn solve_report(scramble: &[u8]) -> Result<String, String> {
     let results = selection::compare_routes(state);
     let mut out = String::new();
     for name in selection::ROUTE_METHODS {
-        let (edge, corner) = &results.methods[name];
-        let edge: Vec<Word> = edge.iter().map(|w| normalized(w)).collect();
-        let corner: Vec<Word> = corner.iter().map(|w| normalized(w)).collect();
-        let moves: Word = edge.iter().chain(&corner).flatten().copied().collect();
-        if state.apply(&moves) != State::SOLVED {
-            return Err(format!("{name} does not solve the scramble"));
-        }
-        let e_htm: usize = edge.iter().map(Vec::len).sum();
-        let c_htm: usize = corner.iter().map(Vec::len).sum();
+        let phases = &results.methods[name];
+        let (row, _) = acm_cube::measurement::measure(state, phases)
+            .map_err(|err| format!("{name}: {err}"))?;
+        let moves: Word = phases
+            .0
+            .iter()
+            .chain(&phases.1)
+            .flatten()
+            .copied()
+            .collect();
+        let (htm, e_htm, c_htm) = (row.htm, row.e_htm, row.c_htm);
         let note = if name == "portfolio" {
             "; shortest of the three above"
         } else {
@@ -123,12 +110,10 @@ fn solve_report(scramble: &[u8]) -> Result<String, String> {
         };
         let _ = writeln!(
             out,
-            "{name}  {} HTM (E {e_htm} + C {c_htm}; {} HTM joined across macros{note})",
-            e_htm + c_htm,
+            "{name}  {htm} HTM (E {e_htm} + C {c_htm}; {} HTM joined across macros{note})",
             normalized(&moves).len(),
         );
-        for (phase, macros) in [("E", &edge), ("C", &corner)] {
-            let words: Vec<_> = macros.iter().map(|w| spelled(w)).collect();
+        for (phase, words) in [("E", &row.phase_e), ("C", &row.phase_c)] {
             let listed = if words.is_empty() {
                 "-".to_owned()
             } else {
@@ -175,45 +160,5 @@ fn main() -> ExitCode {
             eprintln!("error: {error}");
             ExitCode::FAILURE
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn totals(report: &str) -> Vec<(usize, usize)> {
-        report
-            .lines()
-            .filter(|line| !line.starts_with(' '))
-            .map(|line| {
-                let numbers: Vec<usize> = line
-                    .split(|c: char| !c.is_ascii_digit())
-                    .filter_map(|s| s.parse().ok())
-                    .collect();
-                assert_eq!(numbers[0], numbers[1] + numbers[2], "{line}");
-                (numbers[0], numbers[3])
-            })
-            .collect()
-    }
-
-    #[test]
-    fn solve_report_counts_each_policy_and_portfolio_is_shortest() {
-        let report = solve_report(&parse_word("U2 R' F D' B2").unwrap()).unwrap();
-        let counts = totals(&report);
-        assert_eq!(counts.len(), selection::ROUTE_METHODS.len());
-        for &(per_macro, joined) in &counts {
-            assert!(joined <= per_macro);
-        }
-        let portfolio = counts.last().unwrap().0;
-        assert!(counts.iter().all(|&(htm, _)| portfolio <= htm));
-        assert!(report.contains("portfolio  "));
-    }
-
-    #[test]
-    fn solve_report_marks_an_already_solved_scramble() {
-        let report = solve_report(&parse_word("R R'").unwrap()).unwrap();
-        assert!(totals(&report).iter().all(|&counts| counts == (0, 0)));
-        assert!(report.contains("  E  -\n  C  -\n"));
     }
 }

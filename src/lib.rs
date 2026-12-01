@@ -18,12 +18,32 @@ pub const TOKENS: [&str; 18] = [
     "B'",
 ];
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) const CORNERS: [[u8; 3]; 8] = [
+    *b"URF", *b"UFL", *b"ULB", *b"UBR", *b"DFR", *b"DLF", *b"DBL", *b"DRB",
+];
+pub(crate) const EDGES: [[u8; 2]; 12] = [
+    *b"UR", *b"UF", *b"UL", *b"UB", *b"DR", *b"DF", *b"DL", *b"DB", *b"FR", *b"FL", *b"BL", *b"BR",
+];
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize)]
 pub struct State {
     pub cp: [u8; 8],
     pub co: [u8; 8],
     pub ep: [u8; 12],
     pub eo: [u8; 12],
+}
+
+pub(crate) fn permutation_parity<const N: usize>(sequence: &[u8; N]) -> Option<bool> {
+    let mut seen = 0u16;
+    let mut odd = false;
+    for &piece in sequence {
+        if piece as usize >= N || seen & (1 << piece) != 0 {
+            return None;
+        }
+        odd ^= (seen >> (piece + 1)).count_ones() % 2 != 0;
+        seen |= 1 << piece;
+    }
+    Some(odd)
 }
 
 impl State {
@@ -35,20 +55,8 @@ impl State {
     };
 
     pub fn validate(&self) -> Result<(), &'static str> {
-        fn parity<const N: usize>(sequence: &[u8; N]) -> Option<bool> {
-            let mut seen = 0u16;
-            let mut odd = false;
-            for &piece in sequence {
-                if piece as usize >= N || seen & (1 << piece) != 0 {
-                    return None;
-                }
-                odd ^= (seen >> (piece + 1)).count_ones() % 2 != 0;
-                seen |= 1 << piece;
-            }
-            Some(odd)
-        }
-        let cp = parity(&self.cp).ok_or("invalid corner permutation")?;
-        let ep = parity(&self.ep).ok_or("invalid edge permutation")?;
+        let cp = permutation_parity(&self.cp).ok_or("invalid corner permutation")?;
+        let ep = permutation_parity(&self.ep).ok_or("invalid edge permutation")?;
         if cp != ep {
             return Err("permutation parities disagree");
         }
@@ -59,6 +67,10 @@ impl State {
             return Err("invalid edge flips");
         }
         Ok(())
+    }
+
+    pub(crate) fn edge_solved(&self, slot: usize) -> bool {
+        self.ep[slot] as usize == slot && self.eo[slot] == 0
     }
 
     /// Enforce the contract of the public solvers, which assume a legal state.
@@ -119,6 +131,11 @@ pub fn normalized(word: &[u8]) -> Word {
         }
     }
     result
+}
+
+/// Face-turn metric used by the search: normalize separately at each macro.
+pub(crate) fn phase_htm(phase: &[Word]) -> usize {
+    phase.iter().map(|w| normalized(w).len()).sum()
 }
 
 pub fn parse_word(input: &str) -> Result<Word, String> {

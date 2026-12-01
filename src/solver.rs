@@ -11,9 +11,9 @@ pub struct Cycle {
     pub variants: Vec<([u8; 3], Word)>,
 }
 
-struct Repair {
-    cost: usize,
-    words: [Word; 2],
+pub(crate) struct Repair {
+    pub(crate) cost: usize,
+    pub(crate) words: [Word; 2],
 }
 
 #[derive(Clone, Copy, Default)]
@@ -22,6 +22,7 @@ struct Choice {
     variant: u8,
 }
 
+#[derive(Default)]
 struct Placement {
     choices: Vec<Choice>,
     effects: Vec<State>,
@@ -43,10 +44,69 @@ fn coordinates(state: &State, corners: bool) -> (&[u8], &[u8]) {
     }
 }
 
+/// Combine a directed three-cycle and its inverse permutation. The key packs
+/// the resulting orientation changes in two bits per slot. Keep first-seen
+/// effect order for route branching; the basic solver only looks up by key.
+pub(crate) fn orientation_repairs(
+    cycles: &[Cycle],
+    modulus: u8,
+    lexical_ties: bool,
+) -> Vec<(u32, Repair)> {
+    let by_permutation: HashMap<_, _> = cycles.iter().map(|c| ((c.slots, c.sources), c)).collect();
+    let mut repairs = Vec::new();
+    let mut positions = HashMap::new();
+    for c in cycles {
+        let order = c
+            .slots
+            .map(|i| c.sources.iter().position(|&j| j == i).unwrap());
+        let reverse = by_permutation[&(c.slots, order.map(|j| c.slots[j]))];
+        for (delta, first) in &c.variants {
+            for (undo, second) in &reverse.variants {
+                let mut key = 0;
+                for j in 0..3 {
+                    let twist = (delta[order[j]] + undo[j]) % modulus;
+                    key |= (twist as u32) << (c.slots[j] * 2);
+                }
+                if key == 0 {
+                    continue;
+                }
+                let cost = first.len() + second.len();
+                let witness = || Repair {
+                    cost,
+                    words: [first.clone(), second.clone()],
+                };
+                if let Some(&index) = positions.get(&key) {
+                    let (_, old): &mut (u32, Repair) = &mut repairs[index];
+                    // Each word has its own boundary in Python tuple comparison.
+                    let compare_words = |a: &Word, b: &Word| {
+                        a.iter()
+                            .map(|&m| TOKENS[m as usize])
+                            .cmp(b.iter().map(|&m| TOKENS[m as usize]))
+                    };
+                    if cost < old.cost
+                        || (cost == old.cost
+                            && lexical_ties
+                            && compare_words(first, &old.words[0])
+                                .then_with(|| compare_words(second, &old.words[1]))
+                                .is_lt())
+                    {
+                        *old = witness();
+                    }
+                } else {
+                    positions.insert(key, repairs.len());
+                    repairs.push((key, witness()));
+                }
+            }
+        }
+    }
+    repairs
+}
+
 fn build_operations(corners: bool, cyclic: bool) -> Operations {
     let modulus = if corners { 3 } else { 2 };
     let mut indices = HashMap::new();
     let mut cycles = Vec::new();
+    let mut placements = Vec::new();
     for word in catalog(corners, cyclic) {
         let state = State::SOLVED.apply(word);
         let (perm, ori) = coordinates(&state, corners);
@@ -57,6 +117,7 @@ fn build_operations(corners: bool, cyclic: bool) -> Operations {
         let sources = slots.map(|i| perm[i] as usize);
         let delta = slots.map(|i| ori[i]);
         let index = *indices.entry((slots, sources)).or_insert_with(|| {
+            placements.push(Placement::default());
             cycles.push(Cycle {
                 slots,
                 sources,
@@ -65,42 +126,14 @@ fn build_operations(corners: bool, cyclic: bool) -> Operations {
             cycles.len() - 1
         });
         cycles[index].variants.push((delta, word.clone()));
+        placements[index].effects.push(state);
     }
 
-    let mut repairs: HashMap<u32, Repair> = HashMap::new();
-    for cycle in &cycles {
-        let order = cycle
-            .slots
-            .map(|i| cycle.sources.iter().position(|&j| j == i).unwrap());
-        let reverse = &cycles[indices[&(cycle.slots, order.map(|j| cycle.slots[j]))]];
-        for (first_delta, first) in &cycle.variants {
-            for (second_delta, second) in &reverse.variants {
-                let mut key = 0;
-                for j in 0..3 {
-                    let delta = (first_delta[order[j]] + second_delta[j]) % modulus;
-                    key |= (delta as u32) << (cycle.slots[j] * 2);
-                }
-                let cost = first.len() + second.len();
-                if key != 0 && repairs.get(&key).map_or(true, |old| cost < old.cost) {
-                    repairs.insert(
-                        key,
-                        Repair {
-                            cost,
-                            words: [first.clone(), second.clone()],
-                        },
-                    );
-                }
-            }
-        }
-    }
+    let repairs = orientation_repairs(&cycles, modulus, false)
+        .into_iter()
+        .collect();
     // Each table entry is the ordinary ranking on one three-cycle. It depends
     // only on which destination slots would be fixed and the 3 source twists.
-    let max_len = cycles
-        .iter()
-        .flat_map(|c| &c.variants)
-        .map(|(_, w)| w.len())
-        .max()
-        .unwrap();
     fn gcd(a: usize, b: usize) -> usize {
         if b == 0 {
             a
@@ -108,15 +141,16 @@ fn build_operations(corners: bool, cyclic: bool) -> Operations {
             gcd(b, a % b)
         }
     }
-    let denominator = cycles
-        .iter()
-        .flat_map(|c| &c.variants)
-        .map(|(_, w)| w.len())
-        .fold(1, |common, len| common / gcd(common, len) * len);
+    let mut max_len = 0;
+    let mut denominator = 1;
+    for (_, word) in cycles.iter().flat_map(|c| &c.variants) {
+        let len = word.len();
+        max_len = max_len.max(len);
+        denominator = denominator / gcd(denominator, len) * len;
+    }
     let mut by_transfer = [[[0; 7]; 12]; 12];
     let base = modulus as usize;
     let patterns = base.pow(3);
-    let mut placements = Vec::new();
     for (i, cycle) in cycles.iter().enumerate() {
         for j in 0..3 {
             by_transfer[cycle.sources[j]][cycle.slots[j]][i / 64] |= 1 << (i % 64);
@@ -143,7 +177,7 @@ fn build_operations(corners: bool, cyclic: bool) -> Operations {
                     let scaled = (fixed + 2 * oriented) * denominator / word.len();
                     let rank = ((scaled * 4 + oriented) * 4 + fixed) * (max_len + 1) + max_len
                         - word.len();
-                    // The shipped catalogs peak at 227,039; a new one must not wrap.
+                    // A larger catalog must not silently change candidate ordering by wrapping.
                     let rank = u32::try_from(rank).expect("placement rank exceeds u32");
                     if rank > best.rank {
                         *best = Choice {
@@ -154,12 +188,7 @@ fn build_operations(corners: bool, cyclic: bool) -> Operations {
                 }
             }
         }
-        let effects = cycle
-            .variants
-            .iter()
-            .map(|(_, w)| State::SOLVED.apply(w))
-            .collect();
-        placements.push(Placement { choices, effects });
+        placements[i].choices = choices;
     }
     Operations {
         cycles,
@@ -305,14 +334,25 @@ fn orient(ori: &[u8], corners: bool, cyclic: bool) -> Phase {
         .collect()
 }
 
-pub(crate) fn parity_options(state: State) -> u32 {
-    let mut odd = false;
-    for (i, &piece) in state.ep.iter().enumerate() {
-        for &other in &state.ep[i + 1..] {
-            odd ^= piece > other;
+/// Slot masks of a cubie permutation's disjoint cycles.
+fn permutation_cycles(perm: &[u8]) -> impl Iterator<Item = u16> + '_ {
+    let mut unseen = (1u16 << perm.len()) - 1;
+    std::iter::from_fn(move || {
+        if unseen == 0 {
+            return None;
         }
-    }
-    if !odd {
+        let before = unseen;
+        let mut slot = unseen.trailing_zeros() as usize;
+        while unseen & (1 << slot) != 0 {
+            unseen ^= 1 << slot;
+            slot = perm[slot] as usize;
+        }
+        Some(before ^ unseen)
+    })
+}
+
+pub(crate) fn parity_options(state: State) -> u32 {
+    if crate::permutation_parity(&state.ep) != Some(true) {
         return 0;
     }
     let mut best = None;
@@ -322,21 +362,10 @@ pub(crate) fn parity_options(state: State) -> u32 {
             continue;
         }
         let candidate = state.apply(&[i as u8]);
-        let mut seen = [false; 12];
-        let mut odd_cycles = 0;
-        for start in 0..12 {
-            let mut index = start;
-            let mut length = 0;
-            while !seen[index] {
-                seen[index] = true;
-                index = candidate.ep[index] as usize;
-                length += 1;
-            }
-            odd_cycles += length % 2;
-        }
-        let solved = (0..12)
-            .filter(|&j| candidate.ep[j] as usize == j && candidate.eo[j] == 0)
+        let odd_cycles = permutation_cycles(&candidate.ep)
+            .filter(|mask| mask.count_ones() % 2 != 0)
             .count();
+        let solved = (0..12).filter(|&j| candidate.edge_solved(j)).count();
         let rank = (odd_cycles, solved);
         if best.map_or(true, |old| rank > old) {
             best = Some(rank);
@@ -396,61 +425,6 @@ pub(crate) fn solve_with_turn(state: State, cyclic: bool, turn: Word) -> (Phase,
     (edges, finish_corners(boundary, cyclic))
 }
 
-/// Cost estimate for *legal* post-cross corner coordinates.
-fn corner_score_direct(cp: &[u8; 8], co: &[u8; 8]) -> usize {
-    let mut visited = [false; 8];
-    let mut odd = 0;
-    let mut counts = [0; 3];
-    let mut even = [0; 4];
-    let mut even_count = 0;
-    for start in 0..8 {
-        if visited[start] {
-            continue;
-        }
-        let mut i = start;
-        let mut twist = 0;
-        let mut length = 0;
-        while !visited[i] {
-            visited[i] = true;
-            length += 1;
-            twist += co[i] as usize;
-            i = cp[i] as usize;
-        }
-        if length % 2 == 1 {
-            odd += 1;
-            counts[twist % 3] += 1;
-        } else {
-            even[even_count] = twist % 3;
-            even_count += 1;
-        }
-    }
-
-    fn groups(counts: [usize; 3]) -> usize {
-        let pairs = counts[1] % 3;
-        pairs + (counts[1] + counts[2] - 2 * pairs) / 3
-    }
-    let repairs = match even_count {
-        0 => groups(counts),
-        2 => {
-            counts[(even[0] + even[1]) % 3] += 1;
-            groups(counts)
-        }
-        4 => {
-            // All three pairings of four even-length cycles.
-            let mut best = 8;
-            for (a, b, c) in [(1, 2, 3), (2, 1, 3), (3, 1, 2)] {
-                let mut merged = counts;
-                merged[(even[0] + even[a]) % 3] += 1;
-                merged[(even[b] + even[c]) % 3] += 1;
-                best = best.min(groups(merged));
-            }
-            best
-        }
-        _ => 8, // odd corner permutation has no full pairing
-    };
-    9 * ((8 - odd) / 2) + 16 * repairs
-}
-
 // Score cycle partitions once, independent of orientation. On an even
 // permutation its first six slots determine both remaining slots.
 fn perm_index(cp: &[u8; 8]) -> usize {
@@ -465,6 +439,7 @@ fn perm_index(cp: &[u8; 8]) -> usize {
 #[derive(Clone, Copy, Default)]
 struct Scoring {
     penultimate: u8,
+    odd_score: u8,
     base: u8,
     groups: u8,
     partition: u16,
@@ -526,53 +501,31 @@ fn build_scores() -> ScoreTables {
     // selects the 20,160 applicable to a post-cross corner state.
     let mut permutation = State::SOLVED.cp;
     loop {
-        let mut odd = Vec::new();
-        let mut even = Vec::new();
-        let mut seen = 0u8;
-        for i in 0..8 {
-            if seen & (1 << i) == 0 {
-                let mut j = i;
-                let mut mask = 0u8;
-                while mask & (1 << j) == 0 {
-                    mask |= 1 << j;
-                    j = permutation[j] as usize;
-                }
-                seen |= mask;
-                if mask.count_ones() % 2 == 0 {
-                    even.push(mask);
-                } else {
-                    odd.push(mask);
-                }
-            }
-        }
-        if even.len() % 2 == 0 {
-            let placements = (8 - odd.len()) / 2;
-            let mut rule = if even.len() == 4 {
-                // Only the 105 permutations of four disjoint swaps have
-                // several pairings of even cycles to compare.
-                Scoring {
-                    groups: 0,
-                    ..Scoring::default()
-                }
-            } else {
+        let (mut odd, even): (Vec<u8>, Vec<u8>) = permutation_cycles(&permutation)
+            .map(|mask| mask as u8)
+            .partition(|mask| mask.count_ones() % 2 != 0);
+        let placements = (8 - odd.len()) / 2;
+        let rule = &mut by_permutation[perm_index(&permutation)];
+        if even.len() % 2 != 0 {
+            // A partial route can leave odd parity. The original heuristic
+            // assigns eight repair groups when an even cycle is unpaired.
+            rule.odd_score = (9 * placements + 16 * 8) as u8;
+        } else {
+            rule.penultimate = permutation[6];
+            rule.base = (9 * placements) as u8;
+            // Four disjoint swaps need three different pairings at query time.
+            // All other even permutations have a unique grouping.
+            if even.len() < 4 {
                 if even.len() == 2 {
                     odd.push(even[0] | even[1]);
                 }
                 odd.sort_unstable();
-                let groups = odd.len() as u8;
-                let partition = *partitions.entry(odd.clone()).or_insert_with(|| {
+                rule.groups = odd.len() as u8;
+                rule.partition = *partitions.entry(odd.clone()).or_insert_with(|| {
                     sums.push(twist_sums(&odd));
                     (sums.len() - 1) as u16
                 });
-                Scoring {
-                    penultimate: 0,
-                    base: (9 * placements) as u8,
-                    groups,
-                    partition,
-                }
-            };
-            rule.penultimate = permutation[6];
-            by_permutation[perm_index(&permutation)] = rule;
+            }
         }
         let Some(i) = (0..7).rev().find(|&i| permutation[i] < permutation[i + 1]) else {
             break;
@@ -596,10 +549,21 @@ pub fn corner_score(cp: &[u8; 8], co: &[u8; 8]) -> usize {
     static TABLES: OnceLock<ScoreTables> = OnceLock::new();
     let tables = TABLES.get_or_init(build_scores);
     let scoring = tables.by_permutation[perm_index(cp)];
-    if scoring.groups == 0 || scoring.penultimate != cp[6] {
-        return corner_score_direct(cp, co);
+    if scoring.penultimate != cp[6] {
+        return scoring.odd_score as usize;
     }
     let base = scoring.base as usize;
+    if scoring.groups == 0 {
+        // Four disjoint swaps: pair the swap containing slot 0 with each of
+        // the other three. If one pair has zero twist, its complement does
+        // too. Otherwise a single opposite-twist repair is necessary.
+        let first = co[0] + co[cp[0] as usize];
+        let balanced = (1..8).any(|i| {
+            let mate = cp[i] as usize;
+            i < mate && (first + co[i] + co[mate]) % 3 == 0
+        });
+        return base + 16 * usize::from(!balanced);
+    }
     if scoring.groups == 1 {
         return base;
     }
@@ -630,6 +594,29 @@ pub fn corner_score(cp: &[u8; 8], co: &[u8; 8]) -> usize {
 mod tests {
     use super::*;
     use crate::parse_word;
+
+    #[test]
+    fn repair_catalogs_cover_edge_pairs_and_corner_pairs_and_triples() {
+        for cyclic in [false, true] {
+            assert_eq!(operations(false, cyclic).repairs.len(), 66);
+            assert_eq!(operations(true, cyclic).repairs.len(), 168);
+        }
+    }
+
+    #[test]
+    fn placement_ranks_reach_the_derived_catalog_bounds() {
+        for cyclic in [false, true] {
+            for (corners, bound) in [(false, 47_691), (true, 227_031)] {
+                let maximum = operations(corners, cyclic)
+                    .placements
+                    .iter()
+                    .flat_map(|p| &p.choices)
+                    .map(|c| c.rank)
+                    .max();
+                assert_eq!(maximum, Some(bound));
+            }
+        }
+    }
 
     #[test]
     fn python_catalog_order_and_repair_ties() {

@@ -27,9 +27,10 @@ def _case(job: tuple[int, int]) -> tuple[dict, dict]:
     except ValueError as exc:
         raise ValueError(f"case {index} (seed {case_seed}): {exc}") from exc
     methods = {}
+    verified = set()  # Search policies can return the same macro boundaries and words.
     for name in METHODS:
         try:
-            methods[name] = _measure(state, solutions[name])
+            methods[name] = _measure(state, solutions[name], verified=verified)
         except (KeyError, ValueError) as exc:
             raise ValueError(f"case {index} (seed {case_seed}), method {name}: {exc}") from exc
     timings = {k: v for k, v in diagnostics.items() if k.endswith("_seconds")}

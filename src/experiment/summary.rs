@@ -2,25 +2,13 @@
 
 use super::Case;
 use acm_cube::bootstrap::{means, Random};
+use acm_cube::measurement::{Boundaries, MethodRecord};
 use acm_cube::selection::ROUTE_METHODS;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
 const BOOTSTRAP_SEED: u32 = 3107;
 const REPLICATES: usize = 4000;
-
-struct Metrics {
-    e_htm: i64,
-    c_htm: i64,
-    htm: i64,
-    qtm: i64,
-}
-
-fn integer(object: &Value, key: &str) -> Result<i64, String> {
-    object[key]
-        .as_i64()
-        .ok_or_else(|| format!("missing integer {key} in verified case"))
-}
 
 fn average(sum: i64, count: usize) -> Value {
     // statistics.mean on integer inputs returns an integer for an integral mean.
@@ -31,7 +19,7 @@ fn average(sum: i64, count: usize) -> Value {
     }
 }
 
-fn method_summary(rows: &[Metrics]) -> Value {
+fn method_summary(rows: &[&MethodRecord]) -> Value {
     let n = rows.len();
     let mut htm: Vec<_> = rows.iter().map(|c| c.htm).collect();
     htm.sort_unstable();
@@ -55,7 +43,11 @@ fn method_summary(rows: &[Metrics]) -> Value {
     })
 }
 
-fn paired(control: &[Metrics], candidate: &[Metrics], mt_state: &[u32]) -> Result<Value, String> {
+fn paired(
+    control: &[&MethodRecord],
+    candidate: &[&MethodRecord],
+    mt_state: &[u32],
+) -> Result<Value, String> {
     let n = control.len();
     let difference: Vec<_> = control
         .iter()
@@ -104,40 +96,22 @@ pub(super) fn summary(
     if n == 0 {
         return Err("count must be positive".into());
     }
-    let mut rows: [Vec<Metrics>; 4] = std::array::from_fn(|_| Vec::with_capacity(n));
-    let mut diagnostics: BTreeMap<&str, u64> = BTreeMap::new();
+    let rows = ROUTE_METHODS.map(|name| {
+        cases
+            .iter()
+            .map(|c| &c.record.methods[name])
+            .collect::<Vec<_>>()
+    });
+    let mut diagnostics: BTreeMap<&str, usize> = BTreeMap::new();
     let mut timings: BTreeMap<&str, f64> = BTreeMap::new();
-    let mut checkpoints = [0i64; 3];
-    let stages = ["d", "d_middle", "all_edges"];
-    let mut differs = 0usize;
-    for Case { case, .. } in cases {
-        for (list, name) in rows.iter_mut().zip(ROUTE_METHODS) {
-            let m = &case["methods"][name];
-            list.push(Metrics {
-                e_htm: integer(m, "e_htm")?,
-                c_htm: integer(m, "c_htm")?,
-                htm: integer(m, "htm")?,
-                qtm: integer(m, "qtm")?,
-            });
+    let mut differs = 0;
+    for case in cases {
+        differs += usize::from(case.record.fixed_dynamic_edges_differ);
+        for (key, &value) in &case.record.diagnostics {
+            *diagnostics.entry(key).or_default() += value;
         }
-        for (total, name) in checkpoints.iter_mut().zip(stages) {
-            *total += integer(&case["fixed_boundaries"], name)?;
-        }
-        differs += usize::from(
-            case["fixed_dynamic_edges_differ"]
-                .as_bool()
-                .ok_or("missing route comparison")?,
-        );
-        for (key, value) in case["diagnostics"]
-            .as_object()
-            .ok_or("missing diagnostics")?
-        {
-            *diagnostics.entry(key).or_default() +=
-                value.as_u64().ok_or("invalid diagnostic count")?;
-        }
-        for (key, value) in case["seconds"].as_object().ok_or("missing timings")? {
-            *timings.entry(key).or_default() +=
-                value.as_f64().ok_or("invalid diagnostic timing")?;
+        for (key, &seconds) in &case.seconds {
+            *timings.entry(key).or_default() += seconds;
         }
     }
     let methods: Map<_, _> = ROUTE_METHODS
@@ -151,11 +125,19 @@ pub(super) fn summary(
         let name = format!("{}_minus_{}", ROUTE_METHODS[b], ROUTE_METHODS[a]);
         comparisons.insert(name, paired(&rows[a], &rows[b], &mt_state)?);
     }
-    let boundary_means: Map<_, _> = stages
-        .into_iter()
-        .zip(checkpoints)
-        .map(|(key, sum)| (key.to_owned(), average(sum, n)))
-        .collect();
+    let boundary_mean = |field: fn(&Boundaries) -> usize| {
+        average(
+            cases
+                .iter()
+                .map(|c| field(&c.record.fixed_boundaries) as i64)
+                .sum(),
+            n,
+        )
+    };
+    let boundary_means = json!({
+        "d": boundary_mean(|b| b.d), "d_middle": boundary_mean(|b| b.d_middle),
+        "all_edges": boundary_mean(|b| b.all_edges)
+    });
     for seconds in timings.values_mut() {
         *seconds = format!("{seconds:.6}")
             .parse::<f64>()

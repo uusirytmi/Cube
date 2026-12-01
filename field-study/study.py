@@ -75,7 +75,7 @@ def summarize(path, cases):
 
 
 def print_rule_summary(rules):
-    decision_by_person = defaultdict(dict)
+    decision_times = defaultdict(dict)
     for rule, rows in rules.items():
         included = [r for r in rows if r[1] != "setup_error"]
         declared = [r for r in included if r[2]]
@@ -88,13 +88,11 @@ def print_rule_summary(rules):
             observed = [r[col] for r in ok if r[col] is not None]
             value = f"{median(observed):g}" if observed else "未観測"
             print(f"  完遂試行の{label} 中央値 {value} (n={len(observed)})")
-        times = defaultdict(list)
         for pid, _, _, _, decision, *_ in ok:
             if decision is not None:
-                times[pid].append(decision)
-        for pid, observed in times.items():
-            decision_by_person[pid][rule] = median(observed)
-    diffs = [v["比較"] - v["優先"] for v in decision_by_person.values() if len(v) == 2]
+                decision_times[pid].setdefault(rule, []).append(decision)
+    diffs = [median(times["比較"]) - median(times["優先"])
+             for times in decision_times.values() if len(times) == 2]
     if diffs:
         print(f"両条件で完遂時の認識秒を記録した{len(diffs)}人の個人内認識時間差（比較−優先）の中央値 {median(diffs):g}秒")
     else:
@@ -110,10 +108,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("verify")
-    summary = commands.add_parser("summary")
-    summary.add_argument("csv", nargs="?", type=Path, default=HERE / "responses.csv")
-    route_summary = commands.add_parser("route-summary")
-    route_summary.add_argument("csv", nargs="?", type=Path, default=HERE / "route-responses.csv")
+    for command, template in (("summary", "responses.csv"), ("route-summary", "route-responses.csv")):
+        commands.add_parser(command).add_argument("csv", nargs="?", type=Path, default=HERE / template)
     args = parser.parse_args()
     try:
         if args.action == "verify":

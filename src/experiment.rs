@@ -3,10 +3,11 @@ mod publication;
 mod summary;
 
 use acm_cube::bootstrap::Random;
-use acm_cube::measurement::route_case;
-use acm_cube::selection::ROUTE_METHODS;
+use acm_cube::measurement::{measure_routes, RouteRecord};
 use acm_cube::State;
-use serde_json::{json, Value};
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -100,11 +101,15 @@ fn draw_state(seed: u64) -> State {
     s
 }
 
+#[derive(Serialize)]
 struct Case {
     index: usize,
-    seed: u64,
+    case_seed: u64,
     state: State,
-    case: Value,
+    #[serde(flatten)]
+    record: RouteRecord,
+    #[serde(skip)]
+    seconds: BTreeMap<String, f64>,
 }
 
 fn sample(seeds: &[u64], workers: usize) -> Result<Vec<Case>, String> {
@@ -118,13 +123,14 @@ fn sample(seeds: &[u64], workers: usize) -> Result<Vec<Case>, String> {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(&seed) = seeds.get(i) else { break };
                     let state = draw_state(seed);
-                    let case = route_case(state)
+                    let (record, seconds) = measure_routes(state)
                         .map_err(|e| format!("case {} (seed {}): {e}", i + 1, seed))?;
                     results.push(Case {
                         index: i + 1,
-                        seed,
+                        case_seed: seed,
                         state,
-                        case,
+                        record,
+                        seconds,
                     });
                 }
                 Ok::<_, String>(results)
@@ -138,68 +144,6 @@ fn sample(seeds: &[u64], workers: usize) -> Result<Vec<Case>, String> {
     })?;
     cases.sort_unstable_by_key(|row| row.index);
     Ok(cases)
-}
-
-// v0.5 uses JSON insertion order in its archived case files. All keys below
-// are schema constants; individual values are serialized by serde_json.
-fn object<'a>(pairs: impl IntoIterator<Item = (&'a str, String)>) -> String {
-    let fields: Vec<_> = pairs
-        .into_iter()
-        .map(|(key, value)| format!(r#""{key}":{value}"#))
-        .collect();
-    format!("{{{}}}", fields.join(","))
-}
-
-fn ordered(value: &Value, keys: &[&str]) -> String {
-    object(keys.iter().map(|&key| (key, value[key].to_string())))
-}
-
-impl Case {
-    fn json_line(&self) -> String {
-        let data = &self.case;
-        let state = &self.state;
-        let coordinates = object([
-            ("cp", json!(state.cp).to_string()),
-            ("co", json!(state.co).to_string()),
-            ("ep", json!(state.ep).to_string()),
-            ("eo", json!(state.eo).to_string()),
-        ]);
-        let metrics = ["phase_e", "phase_c", "e_htm", "c_htm", "htm", "qtm"];
-        let methods =
-            object(ROUTE_METHODS.map(|name| (name, ordered(&data["methods"][name], &metrics))));
-        let suffixes = [
-            "expanded",
-            "corner_solves",
-            "decisions",
-            "position_candidates",
-            "flip_candidates",
-            "routes",
-        ];
-        let names: Vec<_> = ["fixed", "dynamic"]
-            .into_iter()
-            .flat_map(|arm| suffixes.map(|key| format!("{arm}_{key}")))
-            .collect();
-        let diagnostics = object(
-            names
-                .iter()
-                .map(|key| (key.as_str(), data["diagnostics"][key].to_string())),
-        );
-        object([
-            ("index", self.index.to_string()),
-            ("case_seed", self.seed.to_string()),
-            ("state", coordinates),
-            ("methods", methods),
-            (
-                "fixed_boundaries",
-                ordered(&data["fixed_boundaries"], &["d", "d_middle", "all_edges"]),
-            ),
-            (
-                "fixed_dynamic_edges_differ",
-                data["fixed_dynamic_edges_differ"].to_string(),
-            ),
-            ("diagnostics", diagnostics),
-        ])
-    }
 }
 
 pub fn run(args: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {

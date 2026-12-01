@@ -4,8 +4,8 @@ from collections import defaultdict
 from dataclasses import dataclass
 from functools import cache
 
-from .catalog import ALPHA, Effect, Word, catalog, rotated_words
-from .cubie import MOVES, SOLVED, State, apply, apply_move, compose, inverse
+from .catalog import ALPHA, Effect, Word, _SETUP_TURNS, _conjugates, _cores, catalog
+from .cubie import SOLVED, State, apply, apply_move, compose
 from .reduce import normalized
 
 # Singmaster, Notes on Rubik's "Magic Cube", verified in
@@ -32,27 +32,14 @@ def _family(source: str) -> tuple[EdgeCandidate, ...]:
         if old is None or (len(reduced), reduced) < (len(old), old):
             by_action[state] = reduced
 
-    cores = set()
-    for shift in range(len(base)):
-        for rotated in rotated_words(base[shift:] + base[:shift]):
-            cores.add(rotated)
-            cores.add(inverse(rotated))
-
-    turns = tuple((token, apply_move(SOLVED, token), inverse((token,))[0]) for token in MOVES)
-    for core in sorted(cores):
+    for core in sorted(set(_cores(base, cyclic=True))):
         core_state = apply(SOLVED, core)
         retain(core, core_state)
-        for first, move, undo_first in turns:
-            one = (first, *core, undo_first)
-            one_state = apply_move(compose(move, core_state), undo_first)
+        for one, one_state in _conjugates(core_state, core):
             retain(one, one_state)
-            for second, move2, undo_second in turns:
-                # Adjacent turns of the same face have a zero- or one-turn
-                # equivalent, already included among the shorter setups.
-                if second[0] == first[0]:
-                    continue
-                state = apply_move(compose(move2, one_state), undo_second)
-                retain((second, *one, undo_second), state)
+            # Adjacent turns of one face are covered by the shorter setups.
+            for two, two_state in _conjugates(one_state, one, skip_face=one[0][0]):
+                retain(two, two_state)
 
     # Spend the third setup turn on rare edge actions. Alpha needs two
     # distinct full actions per key; every pure witness fixes all corners.
@@ -63,7 +50,7 @@ def _family(source: str) -> tuple[EdgeCandidate, ...]:
     counts = {key: len(group) for key, group in grouped.items()}
     for group in grouped.values():
         example = group[0][0]
-        for token, move, undo in turns:
+        for token, move, undo in _SETUP_TURNS:
             successor = apply_move(compose(move, example), undo)
             if counts.get((successor.ep, successor.eo), 0) >= target:
                 continue

@@ -19,25 +19,27 @@ from .stickers import replay
 def verify(state: State, phase_e: list[str], phase_c: list[str]) -> None:
     """Replay the saved words with two models and check every required boundary."""
     state.validate()
-    edge_steps = " ".join(phase_e)
-    by_pieces = apply(state, edge_steps)
-    by_stickers = replay(state, edge_steps)
-    if by_pieces != by_stickers or (by_pieces.ep, by_pieces.eo) != (SOLVED.ep, SOLVED.eo):
-        raise ValueError("Phase E did not produce matching complete crosses")
-    for i, macro in enumerate(phase_c, 1):
+    by_pieces = by_stickers = state
+    for i, macro in enumerate(chain((" ".join(phase_e),), phase_c)):
         by_pieces = apply(by_pieces, macro)
         by_stickers = replay(by_stickers, macro)
         if by_pieces != by_stickers or (by_pieces.ep, by_pieces.eo) != (SOLVED.ep, SOLVED.eo):
+            if i == 0:
+                raise ValueError("Phase E did not produce matching complete crosses")
             raise ValueError(f"Phase C macro {i} failed the cross or model check")
     if by_pieces != SOLVED:
         raise ValueError("final state is unsolved")
 
 
-def _measure(state: State, phases: tuple[Phase, Phase]) -> dict:
+def _measure(state: State, phases: tuple[Phase, Phase], *, verified=None) -> dict:
     edge, corner = [[normalized(word) for word in phase] for phase in phases]
     phase_e = [" ".join(word) for word in edge]
     phase_c = [" ".join(word) for word in corner]
-    verify(state, phase_e, phase_c)
+    key = state, tuple(phase_e), tuple(phase_c)
+    if verified is None or key not in verified:
+        verify(state, phase_e, phase_c)
+        if verified is not None:
+            verified.add(key)
     e_htm = sum(map(len, edge))
     c_htm = sum(map(len, corner))
     halves = sum(move.endswith("2") for phase in (edge, corner) for word in phase for move in word)

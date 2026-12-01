@@ -1,14 +1,8 @@
 //! Replay the 48 movable sticker colors independently of the cubie move tables.
 use std::sync::LazyLock;
 
-use crate::{Phase, State, TOKENS};
+use crate::{Phase, State, CORNERS, EDGES, TOKENS};
 
-const CORNERS: [[u8; 3]; 8] = [
-    *b"URF", *b"UFL", *b"ULB", *b"UBR", *b"DFR", *b"DLF", *b"DBL", *b"DRB",
-];
-const EDGES: [[u8; 2]; 12] = [
-    *b"UR", *b"UF", *b"UL", *b"UB", *b"DR", *b"DF", *b"DL", *b"DB", *b"FR", *b"FL", *b"BL", *b"BR",
-];
 type Vector = [i8; 3];
 type Colors = [u8; 48];
 

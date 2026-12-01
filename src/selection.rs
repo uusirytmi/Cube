@@ -7,7 +7,7 @@ use crate::frames::{best_frame_solution, frame_state, original_words};
 use crate::routes::{build_routes, ROUTE_LIMIT};
 use crate::solver::{corner_score, finish_corners};
 use crate::tables::{candidates, Candidate};
-use crate::{normalized, Phase, State, Word};
+use crate::{normalized, phase_htm, Phase, State, Word};
 
 const BEAM_WIDTH: usize = 16;
 const EXTRA_HTM: usize = 2;
@@ -123,7 +123,8 @@ impl Step {
         let mut result = vec![original];
         if !self.single_turn {
             let length = original.word.len();
-            for candidate in candidates(&original.effect, include_pure) {
+            let variants = candidates(&original.effect, include_pure).expect("catalog edge action");
+            for candidate in variants {
                 let size = candidate.word.len();
                 if size > length + EXTRA_HTM {
                     break;
@@ -278,8 +279,13 @@ fn beam<'a>(
     paths
 }
 
-fn phase_length(phase: &Phase) -> usize {
-    phase.iter().map(|w| normalized(w).len()).sum()
+/// Both route policies include the unmodified route before its beam alternatives.
+fn route_paths<'a>(
+    state: State,
+    steps: &'a [Step],
+    expanded: &mut usize,
+) -> impl Iterator<Item = Path<'a>> {
+    std::iter::once(original_path(state, steps)).chain(beam(state, steps, false, false, expanded))
 }
 
 /// Baseline witnesses, followed by the alpha beam in its deterministic order.
@@ -291,10 +297,7 @@ pub fn finalists(state: State, edge: &Phase) -> (Vec<Phase>, usize) {
     state.assert_legal();
     let steps = steps(edge);
     let mut expanded = 0;
-    let original = original_path(state, &steps);
-    let paths = beam(state, &steps, false, false, &mut expanded);
-    let words = std::iter::once(original)
-        .chain(paths)
+    let words = route_paths(state, &steps, &mut expanded)
         .map(|path| path.edge.into_iter().cloned().collect())
         .collect();
     (words, expanded)
@@ -315,29 +318,28 @@ struct Completions {
 impl Completions {
     // A losing candidate needs only its cost; materialize complete owned
     // words when it becomes the best so far. Ties retain the earlier answer.
-    fn consider(&mut self, best: &mut Option<Answer>, path: &Path<'_>) {
-        let (corner, corner_cost) = self.cache.entry(path.corners).or_insert_with(|| {
-            self.solves += 1;
-            let words = finish_corners(path.corners.at_cross(), true);
-            let length = phase_length(&words);
-            (words, length)
-        });
-        let cost = path.cost + *corner_cost;
-        if best.as_ref().map_or(true, |old| cost < old.cost) {
-            let edge = path.edge.iter().map(|w| (*w).clone()).collect();
-            *best = Some(Answer {
-                cost,
-                phases: (edge, corner.clone()),
+    fn best<'a>(
+        &mut self,
+        mut best: Option<Answer>,
+        paths: impl IntoIterator<Item = Path<'a>>,
+    ) -> Answer {
+        for path in paths {
+            let (corner, corner_cost) = self.cache.entry(path.corners).or_insert_with(|| {
+                self.solves += 1;
+                let words = finish_corners(path.corners.at_cross(), true);
+                let length = phase_htm(&words);
+                (words, length)
             });
+            let cost = path.cost + *corner_cost;
+            if best.as_ref().map_or(true, |old| cost < old.cost) {
+                let edge = path.edge.into_iter().cloned().collect();
+                best = Some(Answer {
+                    cost,
+                    phases: (edge, corner.clone()),
+                });
+            }
         }
-    }
-
-    fn improve(&mut self, fallback: Answer, paths: Vec<Path<'_>>) -> Answer {
-        let mut best = Some(fallback);
-        for path in &paths {
-            self.consider(&mut best, path);
-        }
-        best.unwrap()
+        best.expect("every beam has at least the initial path")
     }
 }
 
@@ -359,7 +361,7 @@ pub fn compare(state: State, include_pure: bool) -> Selections {
         let cheapest = options.into_iter().min_by_key(|c| c.word.len()).unwrap();
         shortest.push(cheapest);
     }
-    let corner_length = phase_length(&corner);
+    let corner_length = phase_htm(&corner);
     let mut completions = Completions::default();
     completions
         .cache
@@ -368,12 +370,10 @@ pub fn compare(state: State, include_pure: bool) -> Selections {
         cost: original.cost + corner_length,
         phases: (edge, corner),
     };
-    let mut edge_only = None;
-    completions.consider(&mut edge_only, &shortest);
-    let edge_only = edge_only.unwrap();
+    let edge_only = completions.best(None, [shortest]);
     let mut expanded = 0;
-    let equal = completions.improve(
-        baseline.clone(),
+    let equal = completions.best(
+        Some(baseline.clone()),
         beam(initial, &steps, true, false, &mut expanded),
     );
     let fallback = if edge_only.cost < equal.cost {
@@ -381,31 +381,26 @@ pub fn compare(state: State, include_pure: bool) -> Selections {
     } else {
         &equal
     };
-    let lookahead = completions.improve(
-        fallback.clone(),
+    let lookahead = completions.best(
+        Some(fallback.clone()),
         beam(initial, &steps, false, false, &mut expanded),
     );
     let alpha_end = Instant::now();
     let pure = include_pure.then(|| {
-        completions.improve(
-            lookahead.clone(),
+        completions.best(
+            Some(lookahead.clone()),
             beam(initial, &steps, false, true, &mut expanded),
         )
     });
     let pure_end = Instant::now();
-    for (name, answer) in [
-        ("baseline", baseline),
-        ("edge_only", edge_only),
-        ("equal_cost", equal),
-        ("lookahead", lookahead),
-    ] {
-        out.methods
-            .insert(name, original_words(frame, answer.phases));
-    }
-    if let Some(answer) = pure {
-        out.methods
-            .insert("with_pure", original_words(frame, answer.phases));
-    }
+    let answers = [baseline, edge_only, equal, lookahead]
+        .into_iter()
+        .chain(pure);
+    out.methods = SELECTION_METHODS
+        .into_iter()
+        .zip(answers)
+        .map(|(name, answer)| (name, original_words(frame, answer.phases)))
+        .collect();
     out.counts.insert("expanded".into(), expanded);
     out.counts
         .insert("corner_solves".into(), completions.solves);
@@ -438,10 +433,7 @@ fn best_order(state: State, fixed: bool) -> (Answer, BTreeMap<String, usize>) {
     let mut best = None;
     for route in &routes {
         let steps = steps(&route.edge);
-        completions.consider(&mut best, &original_path(state, &steps));
-        for path in beam(state, &steps, false, false, &mut expanded) {
-            completions.consider(&mut best, &path);
-        }
+        best = Some(completions.best(best, route_paths(state, &steps, &mut expanded)));
     }
     let counts = BTreeMap::from([
         ("expanded".into(), expanded),
@@ -463,7 +455,7 @@ pub fn compare_routes(state: State) -> Selections {
     let baseline = solve_selected(state, false);
     out.seconds
         .insert("baseline_seconds".into(), start.elapsed().as_secs_f64());
-    let mut best_cost = phase_length(&baseline.0) + phase_length(&baseline.1);
+    let mut best_cost = phase_htm(&baseline.0) + phase_htm(&baseline.1);
     let mut best_method = "baseline";
     out.methods.insert("baseline", baseline);
     for (name, fixed) in [("fixed", true), ("dynamic", false)] {

@@ -9,11 +9,10 @@ from random import Random
 from .bench_common import BOOTSTRAP_REPLICATES, BOOTSTRAP_SEED, comparison_sample, run_cli, save_results
 from .catalog import Effect
 from .cubie import EDGES, State, random_state
-from .native import request
+from .native import ROUTE_COUNTER_KEYS, ROUTE_METHODS as METHODS, ROUTE_TIMING_KEYS, request
 from .stickers import replay
 
 
-METHODS = ("baseline", "fixed", "dynamic", "portfolio")
 COMPARISONS = (("baseline", "fixed"), ("baseline", "dynamic"),
                ("baseline", "portfolio"), ("fixed", "dynamic"))
 DOWN = tuple(EDGES.index(name) for name in ("DF", "DR", "DB", "DL"))
@@ -56,14 +55,12 @@ def _case(job: tuple[int, int]) -> tuple[dict, dict]:
     metrics = ("phase_e", "phase_c", "e_htm", "c_htm", "htm", "qtm")
     methods = {name: {k: case["methods"][name][k] for k in metrics} for name in METHODS}
     stages = ("d", "d_middle", "all_edges")
-    diagnostics = [f"{arm}_{k}" for arm in ("fixed", "dynamic")
-                   for k in ("expanded", "corner_solves", "decisions", "position_candidates", "flip_candidates", "routes")]
     return {
         "index": index, "case_seed": case_seed, "state": asdict(state), "methods": methods,
         "fixed_boundaries": {k: case["fixed_boundaries"][k] for k in stages},
         "fixed_dynamic_edges_differ": case["fixed_dynamic_edges_differ"],
-        "diagnostics": {k: case["diagnostics"][k] for k in diagnostics},
-    }, {k: case["seconds"][k] for k in ("baseline_seconds", "fixed_seconds", "dynamic_seconds")}
+        "diagnostics": {k: case["diagnostics"][k] for k in ROUTE_COUNTER_KEYS},
+    }, {k: case["seconds"][k] for k in ROUTE_TIMING_KEYS}
 
 
 def benchmark(seed: int, count: int, output: Path, *, workers: int = 1) -> dict:
