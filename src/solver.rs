@@ -177,7 +177,7 @@ fn build_operations(corners: bool, cyclic: bool) -> Operations {
                     let scaled = (fixed + 2 * oriented) * denominator / word.len();
                     let rank = ((scaled * 4 + oriented) * 4 + fixed) * (max_len + 1) + max_len
                         - word.len();
-                    // The shipped catalogs peak at 227,039; a new one must not wrap.
+                    // A larger catalog must not silently change candidate ordering by wrapping.
                     let rank = u32::try_from(rank).expect("placement rank exceeds u32");
                     if rank > best.rank {
                         *best = Choice {
@@ -600,6 +600,21 @@ mod tests {
         for cyclic in [false, true] {
             assert_eq!(operations(false, cyclic).repairs.len(), 66);
             assert_eq!(operations(true, cyclic).repairs.len(), 168);
+        }
+    }
+
+    #[test]
+    fn placement_ranks_reach_the_derived_catalog_bounds() {
+        for cyclic in [false, true] {
+            for (corners, bound) in [(false, 47_691), (true, 227_031)] {
+                let maximum = operations(corners, cyclic)
+                    .placements
+                    .iter()
+                    .flat_map(|p| &p.choices)
+                    .map(|c| c.rank)
+                    .max();
+                assert_eq!(maximum, Some(bound));
+            }
         }
     }
 
